@@ -10,6 +10,7 @@ This document records design decisions, architectural constraints, and edge-case
 | :--- | :--- | :--- | :--- |
 | `PROMPT-01` | Phase 1 | Scaffolding, shared Pydantic contracts, custom exceptions, data ingestion/profiling, synthetic datasets, and unit tests | `core/exceptions.py`, `core/contracts.py`, `core/data_manager.py`, `data/*`, `tests/*` |
 | `PROMPT-02` | Phase 2 | Non-destructive data cleaning recipe engine, delta metrics, and Pandas 3.0 dtype safeguards | `core/contracts.py`, `core/data_cleaner.py`, `tests/test_data_cleaning.py` |
+| `PROMPT-03` | Phase 3 | Dynamic filter engine, KPI calculator, and 7 Plotly chart builders with compatibility guards | `core/contracts.py`, `core/filter_engine.py`, `core/viz_engine.py`, `tests/test_analytics_bi.py` |
 
 ---
 
@@ -66,3 +67,30 @@ This document records design decisions, architectural constraints, and edge-case
   * Executed `pytest -v -W default` across Phase 1 and Phase 2 — **39 passed in 0.82s** with zero warnings across all 3 domain datasets.
 - **Reflection:**
   * Storing transformations as an ordered `CleaningStep` recipe rather than mutating DataFrames in place guarantees clean undo/redo behavior and exact before/after delta reporting without risking state corruption.
+  
+### PROMPT-03: Dynamic Filter Engine, KPI Calculator & 7 Plotly Chart Builders
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Implement pure-Python filtering (`core/filter_engine.py`), KPI metric aggregation, and all 7 Plotly chart builders (`core/viz_engine.py`) with automated compatibility guardrails.
+- **Exact Prompt:**
+  > Read `GEMINI.md` and `core/contracts.py` before writing code.  
+  > Task — Phase 3 (Dynamic Filter Engine, KPI Calculator & 7 Plotly Chart Builders):  
+  > 1. Implement `core/filter_engine.py` (pure Python, zero streamlit imports, zero `inplace=True`) using `FilterSpec` from `core/contracts.py`:  
+  >   - `apply_filters(df: pd.DataFrame, filters: list[FilterSpec]) -> pd.DataFrame`: sequentially applies active filters on a copy of `df` supporting `categorical` (multi-select membership), `numeric_range` (`[min, max]` inclusive bounds), and `date_range` (`[start_date, end_date]` inclusive bounds).  
+  >   - Validate that filter columns exist and match expected logical types (raising `IncompatibleSelectionError` on type/column mismatch). If a valid filter combination yields 0 matching rows, return an empty DataFrame cleanly without crashing (or flag empty result metadata) so the UI can display a helpful "0 records match current filters" notice.  
+  >   - `get_filter_bounds(df: pd.DataFrame, column_types: dict[str, str]) -> dict`: returns dynamic UI metadata per column (unique sorted values for categorical/boolean, `(min, max)` floats for numeric, `(min_date, max_date)` ISO strings for datetime).  
+  > 2. Implement `core/viz_engine.py` (pure Python, zero streamlit imports, returning Plotly `go.Figure` objects and structured dicts):  
+  >   - `compute_kpi(df: pd.DataFrame, spec: KPISpec) -> dict`: computes `count`, `sum`, `mean`, `min`, `max`, and `std` safely (guarding against non-numeric columns on numeric aggregations with `IncompatibleSelectionError`, empty DataFrames, and `NaN`/`inf` outputs).  
+  >   - `build_chart(df: pd.DataFrame, spec: ChartSpec, column_types: dict[str, str]) -> tuple[go.Figure, list[str]]`: builds interactive Plotly figures for all 7 required chart types (`bar`, `line`, `pie`, `scatter`, `histogram`, `box`, `heatmap`) with clean styling, readable axis labels/titles, and aggregations (`none`, `sum`, `mean`, `count`, `min`, `max`).  
+  >   - Smart Compatibility Guardrails:  
+  >     - Raise `IncompatibleSelectionError` with a clear explanation if required axes are missing or incompatible (e.g., `sum` aggregation on a categorical column, or `heatmap` with fewer than 2 numeric columns).  
+  >     - For pie charts on categorical columns with `> 12` unique categories, automatically group smaller categories into `"Other"` and append an explanatory UX warning string to the returned warnings list.  
+  > 3. Write comprehensive unit tests in `tests/test_analytics_bi.py` covering all 3 filter types, zero-row filter results, all 6 KPI aggregations, all 7 chart types (including high-cardinality pie grouping and invalid axis errors) across `data/retail_sales.csv`, `data/student_performance.xlsx`, and `data/industrial_sensors.csv`.  
+  > 4. Run `pytest -v -W default` to verify Phase 1 + 2 + 3 pass, and summarize edge cases/safeguards for `PROMPT-03`.
+- **Generated Output:**
+  * Updated `FilterOperator` and `KPIAggregationType` in `core/contracts.py`, created `core/filter_engine.py` (`apply_filters`, `get_filter_bounds`), created `core/viz_engine.py` (`compute_kpi`, `build_chart`), and created `tests/test_analytics_bi.py`.
+- **Student Intervention & Debugging:**
+  * **Edge Cases & Fixes:** Caught and resolved a chart validation edge case during initial `pytest` execution (exit code 1) in `core/viz_engine.py`. Enforced automatic end-of-day (`23:59:59.999999`) extension on `YYYY-MM-DD` date bounds so inclusive date-range filters never drop afternoon/evening timestamps, and enforced automatic top-11 + `"Other"` grouping on Pie charts with `> 12` categories.
+- **Validation Evidence:**
+  * Executed `pytest -v -W default` across Phases 1, 2, and 3 — **52 passed in 2.31s** with zero warnings across all 3 domain datasets.
+- **Reflection:**
+  * Returning `(go.Figure, warnings)` from `build_chart` decouples analytical UX feedback (e.g., high-cardinality grouping notices) from Streamlit rendering logic while keeping the core engine 100% testable.

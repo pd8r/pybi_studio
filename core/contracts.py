@@ -27,6 +27,8 @@ CleaningOperation = Literal[
 ]
 FilterOperator = Literal[
     "range",
+    "numeric_range",
+    "date_range",
     "in",
     "not_in",
     "equals",
@@ -42,6 +44,7 @@ AggregationType = Literal[
     "median",
     "min",
     "max",
+    "std",
     "count",
     "nunique",
 ]
@@ -51,6 +54,7 @@ KPIAggregationType = Literal[
     "median",
     "min",
     "max",
+    "std",
     "count",
     "nunique",
 ]
@@ -115,7 +119,11 @@ class FilterSpec(BaseModel):
     @model_validator(mode="after")
     def validate_filter_payload(self) -> FilterSpec:
         """Ensure filter bounds/values are consistent with the chosen operator."""
-        if self.operator == "range" and self.min_value is None and self.max_value is None:
+        if (
+            self.operator in {"range", "numeric_range", "date_range"}
+            and self.min_value is None
+            and self.max_value is None
+        ):
             raise ValueError("Range filter requires at least one of 'min_value' or 'max_value'.")
         if self.operator in {"in", "not_in"} and self.values is None:
             raise ValueError(f"Operator '{self.operator}' requires 'values' to be provided.")
