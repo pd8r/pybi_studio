@@ -13,6 +13,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-03` | Phase 3 | Dynamic filter engine, KPI calculator, and 7 Plotly chart builders with compatibility guards | `core/contracts.py`, `core/filter_engine.py`, `core/viz_engine.py`, `tests/test_analytics_bi.py` |
 | `PROMPT-04` | Phase 4 | JSON report serialization, cross-dataset schema compatibility validator, and CSV export | `core/contracts.py`, `core/persistence.py`, `tests/test_persistence.py` |
 | `PROMPT-05` | Phase 5 | Leak-free scikit-learn ML pipeline, chronological splitting, held-out diagnostics, and What-If inference | `core/contracts.py`, `core/ml_pipeline.py`, `tests/test_ml_pipeline.py` |
+| `PROMPT-06` | Phase 6 | 4-Workspace Streamlit UI, session state manager, AppTest end-to-end suite (UC-01–UC-06), and README | `app.py`, `ui/*`, `tests/test_end_to_end.py`, `README.md` |
 
 ---
 
@@ -165,3 +166,32 @@ This document records design decisions, architectural constraints, and edge-case
   * Executed `pytest -v -W default` across Phases 1–5 — **77 passed in 5.15s** across all 3 domain datasets, including explicit verification that `StandardScaler.mean_` matches `X_train` rather than the full dataset.
 - **Reflection:**
   * Encapsulating imputation, scaling, and encoding inside `sklearn.pipeline.Pipeline` + `ColumnTransformer` fitted exclusively on `X_train` prevents data leakage and allows seamless single-row inference in the What-If simulator.
+  
+### PROMPT-06: Streamlit UI Workspaces, End-to-End Tests & README
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Assemble the 4-workspace Streamlit studio (`app.py`, `ui/*`), state management with dataset-switch resets (`UC-06`), end-to-end integration tests (`UC-01`–`UC-06`), and project documentation (`README.md`).
+- **Exact Prompt:**
+  > Read `GEMINI.md` and all modules in `core/` before writing code.  
+  > Task — Phase 6 (Streamlit UI Workspaces, End-to-End Tests & README):  
+  > 1. Implement `ui/state_manager.py`:  
+  >   - Initializes and manages `SessionStateContract` alongside `raw_df`, `cleaned_df`, `filtered_df`, `column_types`, `dataset_profile`, and `ml_result` inside `st.session_state`.  
+  >   - Implements `reset_on_new_dataset(...)` so uploading or switching datasets cleanly clears incompatible filters, cleaning steps, KPIs, charts, and trained ML models (`UC-06`).  
+  > 2. Implement reusable UI components in `ui/components/`:  
+  >   - `ui/components/kpi_cards.py`: renders styled KPI cards and before/after cleaning delta badges.  
+  >   - `ui/components/filter_sidebar.py`: dynamically generates multi-select categorical filters, numeric range sliders, and date range pickers from `get_filter_bounds(...)`, with a one-click Reset Filters button and filtered CSV export.  
+  > 3. Implement the 4 sleek, Power BI-inspired workspaces in `ui/` (catching all `PyBIError` subclasses with `st.error`/`st.warning` so zero unhandled tracebacks ever reach the user):  
+  >   - `ui/workspace_data.py` (Workspace 1 — Data Hub & Cleaning Recipe): File uploader (`.csv`/`.xlsx`) + quick-load buttons for the 3 sample datasets in `data/`, dataset profiling overview & quality warnings, interactive column type overrides, non-destructive Cleaning Recipe builder (add/remove/toggle `CleaningStep` items), Before/After Delta Diff cards, and Cleaned CSV export.  
+  >   - `ui/workspace_canvas.py` (Workspace 2 — Visual Explorer & Interactive Dashboard): Dynamic filter bar/sidebar, interactive KPI builder & live KPI strip, and interactive single/multi-chart visual explorer supporting all 7 chart types (`bar`, `line`, `pie`, `scatter`, `histogram`, `box`, `heatmap`) with educational UX badges when high-cardinality pie grouping or compatibility rules trigger.  
+  >   - `ui/workspace_reports.py` (Workspace 3 — Portable JSON Report Builder): Manage configured KPIs and charts (edit title, reorder, delete), export portable row-free JSON `ReportConfig`, upload/reload JSON reports onto the active dataset with live `validate_report_compatibility(...)` diagnostics (showing missing columns, type mismatches, and partial-recovery import), and export underlying filtered data.  
+  >   - `ui/workspace_ml.py` (Workspace 4 — Guided ML Workbench & What-If Simulator): Task & target/feature selector (blocking target from features), split configuration (proactively alerting when a datetime column is detected so the user can choose chronological split), single-model training or Multi-Model Arena comparison across compatible algorithms (`LinearRegression`, `LogisticRegression`, `SVC`, `GaussianNB`, `RandomForest`), held-out metrics + explanations/limitations, Plotly diagnostic plots (Actual vs Predicted, Residuals, Confusion Matrix), held-out predictions CSV download, and the interactive What-If Prediction Simulator generated dynamically from `feature_metadata`.  
+  > 4. Implement `app.py`: sets wide page config, clean custom CSS styling, top studio header with active dataset badge & row/column counters, and clean 4-workspace navigation (`1. Data & Prep`, `2. Visual Canvas`, `3. Report Builder`, `4. ML Studio`).  
+  > 5. Write end-to-end integration tests in `tests/test_end_to_end.py` verifying full user journeys (`UC-01` through `UC-06`) across `data/retail_sales.csv`, `data/student_performance.xlsx`, and `data/industrial_sensors.csv`, and write a comprehensive `README.md` with exact installation, launch (`streamlit run app.py`), testing (`pytest`), and architecture documentation.  
+  > 6. Run `pytest -v` and verify `streamlit run app.py` starts cleanly without import or syntax errors.
+- **Generated Output:**
+  * Created `ui/state_manager.py`, `ui/components/kpi_cards.py`, `ui/components/filter_sidebar.py`, `ui/workspace_data.py`, `ui/workspace_canvas.py`, `ui/workspace_reports.py`, `ui/workspace_ml.py`, `app.py`, `tests/test_end_to_end.py`, and `README.md`.
+- **Student Intervention & Debugging:**
+  * **Architectural & Compatibility Verification:** Audited Streamlit 1.58 widget signatures before assembly, verified zero `inplace=True` calls across `core/`, `ui/`, and `app.py`, and added headless `streamlit.testing.v1.AppTest` integration tests verifying navigation and full `SessionStateContract` resets upon dataset switching.
+- **Validation Evidence:**
+  * Executed `pytest -v -W default` across Phases 1–6 — **80 passed in 6.44s** across all 3 domain datasets (`retail_sales.csv`, `student_performance.xlsx`, `industrial_sensors.csv`), plus verified clean headless startup via `streamlit run app.py --server.headless true`.
+- **Reflection:**
+  * Keeping 100% of business logic inside pure-Python `core/` modules made wiring the 4 Streamlit workspaces clean and enabled automated end-to-end testing via `AppTest`.
