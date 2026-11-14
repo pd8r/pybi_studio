@@ -11,6 +11,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-01` | Phase 1 | Scaffolding, shared Pydantic contracts, custom exceptions, data ingestion/profiling, synthetic datasets, and unit tests | `core/exceptions.py`, `core/contracts.py`, `core/data_manager.py`, `data/*`, `tests/*` |
 | `PROMPT-02` | Phase 2 | Non-destructive data cleaning recipe engine, delta metrics, and Pandas 3.0 dtype safeguards | `core/contracts.py`, `core/data_cleaner.py`, `tests/test_data_cleaning.py` |
 | `PROMPT-03` | Phase 3 | Dynamic filter engine, KPI calculator, and 7 Plotly chart builders with compatibility guards | `core/contracts.py`, `core/filter_engine.py`, `core/viz_engine.py`, `tests/test_analytics_bi.py` |
+| `PROMPT-04` | Phase 4 | JSON report serialization, cross-dataset schema compatibility validator, and CSV export | `core/contracts.py`, `core/persistence.py`, `tests/test_persistence.py` |
 
 ---
 
@@ -94,3 +95,34 @@ This document records design decisions, architectural constraints, and edge-case
   * Executed `pytest -v -W default` across Phases 1, 2, and 3 — **52 passed in 2.31s** with zero warnings across all 3 domain datasets.
 - **Reflection:**
   * Returning `(go.Figure, warnings)` from `build_chart` decouples analytical UX feedback (e.g., high-cardinality grouping notices) from Streamlit rendering logic while keeping the core engine 100% testable.
+  
+### PROMPT-04: JSON Report Persistence, Compatibility Validator & Data Export
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Implement deterministic JSON report serialization/deserialization (`core/persistence.py`), cross-dataset compatibility auditing with partial widget recovery (UC-04 & UC-06), and UTF-8 CSV export.
+- **Exact Prompt:**
+  > Read `GEMINI.md` and `core/contracts.py` before writing code.  
+  > Task — Phase 4 (JSON Report Persistence, Compatibility Validator & Data Export):  
+  > 1. Implement `core/persistence.py` (pure Python, zero streamlit imports, zero `inplace=True`) using `ReportConfig` from `core/contracts.py` and `SchemaMismatchError` / `DatasetValidationError` from `core/exceptions.py`:  
+  >   - `serialize_report_config(report: ReportConfig) -> str`: serializes a `ReportConfig` (containing title, metadata, `expected_columns` mapping, `CleaningStep` recipe, `FilterSpec` list, `KPISpec` list, and `ChartSpec` list—with zero embedded row data) into pretty-printed, deterministic JSON.  
+  >   - `deserialize_report_config(json_payload: str | bytes) -> ReportConfig`: parses and validates incoming JSON against the Pydantic `ReportConfig` schema, raising `DatasetValidationError` with a clear explanation if the JSON is malformed or missing required schema fields.  
+  >   - `validate_report_compatibility(report: ReportConfig, df: pd.DataFrame, column_types: dict[str, str]) -> dict`: checks every referenced column across `cleaning_recipe`, `filters`, `kpis`, and `charts` against the currently loaded dataset (`df` and `column_types`), returning a structured report:  
+  >     - `is_compatible`: `bool`  
+  >     - `missing_columns`: `list[str]` (columns expected by the report but absent in `df`)  
+  >     - `type_mismatches`: `list[dict]` (columns present in `df` whose logical type conflicts with the report's `expected_columns` or spec requirements, e.g., numeric KPI on a categorical column)  
+  >     - `valid_kpis`: `list[KPISpec]` and `valid_charts`: `list[ChartSpec]` (partial-recovery subsets that can still render safely even if one chart's column is missing)  
+  >     - `warnings`: `list[str]` (human-readable diagnostic messages explaining exactly which items were skipped or need reconfiguration)  
+  >   - `export_dataframe_csv(df: pd.DataFrame) -> bytes`: exports cleaned data, filtered records, or ML prediction tables to UTF-8 CSV bytes safely.  
+  > 2. Write comprehensive unit tests in `tests/test_persistence.py` covering:  
+  >   - Round-trip JSON serialization and deserialization (`ReportConfig` -> JSON -> `ReportConfig`) verifying zero embedded dataset rows.  
+  >   - Reloading a report onto the exact same dataset (100% compatible).  
+  >   - Cross-domain mismatch testing (e.g., saving a report configured on `data/retail_sales.csv` and validating it against `data/student_performance.xlsx`), verifying graceful `missing_columns`, `type_mismatches`, partial recovery (`valid_kpis` / `valid_charts`), and clear warnings without crashing (UC-04 & UC-06).  
+  >   - Malformed JSON / invalid schema handling (`DatasetValidationError`).  
+  > 3. Run `pytest -v -W default` to verify Phases 1 + 2 + 3 + 4 pass, and summarize edge cases/safeguards for `PROMPT-04`.
+- **Generated Output:**
+  * Enhanced `ReportConfig` in `core/contracts.py` (`expected_columns`, `metadata`, `extra="forbid"`), created `core/persistence.py` (`serialize_report_config`, `deserialize_report_config`, `validate_report_compatibility`, `export_dataframe_csv`), and created `tests/test_persistence.py`.
+- **Student Intervention & Debugging:**
+  * **Safeguards Enforced:** Enforced `ConfigDict(extra="forbid")` on `ReportConfig` so arbitrary or corrupted JSON keys fail fast with `DatasetValidationError`, and designed `validate_report_compatibility()` to isolate incompatible items into `missing_columns` and `type_mismatches` while returning recoverable `valid_kpis` and `valid_charts` so partially compatible reports render safely without crashing.
+- **Validation Evidence:**
+  * Executed `pytest -v -W default` across Phases 1–4 — **68 passed in 2.56s** with zero warnings, including cross-domain reload tests between `retail_sales.csv` and `student_performance.xlsx`.
+- **Reflection:**
+  * Separating configuration metadata (`ReportConfig`) from raw row data makes reports portable across datasets and allows graceful partial recovery when column schemas differ.

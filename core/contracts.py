@@ -247,7 +247,9 @@ class ReportConfig(BaseModel):
         version: Schema version for forward compatibility.
         report_name: Human-readable name for the saved report.
         dataset_name: Original dataset filename for reference.
+        metadata: Optional report metadata (e.g., author, description, created_at).
         required_columns: Explicit list of expected dataset columns.
+        expected_columns: Mapping of expected column names to their logical types.
         cleaning_steps: Ordered data cleaning steps.
         filters: Active BI dashboard filters.
         kpis: Configured KPI metric cards.
@@ -255,15 +257,34 @@ class ReportConfig(BaseModel):
         ml_config: Optional saved ML configuration.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     version: str = "1.0"
     report_name: str = Field(default="PyBI Studio Report", min_length=1)
     dataset_name: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
     required_columns: list[str] = Field(default_factory=list)
+    expected_columns: dict[str, LogicalType] = Field(default_factory=dict)
     cleaning_steps: list[CleaningStep] = Field(default_factory=list)
     filters: list[FilterSpec] = Field(default_factory=list)
     kpis: list[KPISpec] = Field(default_factory=list)
     charts: list[ChartSpec] = Field(default_factory=list)
     ml_config: MLConfig | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_title_alias(cls, data: Any) -> Any:
+        """Accept 'title' as an alias for 'report_name' when loading external JSON."""
+        if isinstance(data, dict) and "title" in data and "report_name" not in data:
+            copied = dict(data)
+            copied["report_name"] = copied.pop("title")
+            return copied
+        return data
+
+    @property
+    def title(self) -> str:
+        """Alias returning `report_name` for caller convenience."""
+        return self.report_name
 
     def get_referenced_columns(self) -> set[str]:
         """Collect every column name referenced across cleaning, filters, KPIs, charts, and ML.
@@ -272,6 +293,7 @@ class ReportConfig(BaseModel):
             Set of all unique column names required to execute this report config.
         """
         cols: set[str] = set(self.required_columns)
+        cols.update(self.expected_columns.keys())
         for step in self.cleaning_steps:
             cols.update(step.columns)
         for flt in self.filters:
