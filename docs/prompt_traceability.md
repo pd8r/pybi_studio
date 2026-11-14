@@ -12,6 +12,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-02` | Phase 2 | Non-destructive data cleaning recipe engine, delta metrics, and Pandas 3.0 dtype safeguards | `core/contracts.py`, `core/data_cleaner.py`, `tests/test_data_cleaning.py` |
 | `PROMPT-03` | Phase 3 | Dynamic filter engine, KPI calculator, and 7 Plotly chart builders with compatibility guards | `core/contracts.py`, `core/filter_engine.py`, `core/viz_engine.py`, `tests/test_analytics_bi.py` |
 | `PROMPT-04` | Phase 4 | JSON report serialization, cross-dataset schema compatibility validator, and CSV export | `core/contracts.py`, `core/persistence.py`, `tests/test_persistence.py` |
+| `PROMPT-05` | Phase 5 | Leak-free scikit-learn ML pipeline, chronological splitting, held-out diagnostics, and What-If inference | `core/contracts.py`, `core/ml_pipeline.py`, `tests/test_ml_pipeline.py` |
 
 ---
 
@@ -126,3 +127,41 @@ This document records design decisions, architectural constraints, and edge-case
   * Executed `pytest -v -W default` across Phases 1–4 — **68 passed in 2.56s** with zero warnings, including cross-domain reload tests between `retail_sales.csv` and `student_performance.xlsx`.
 - **Reflection:**
   * Separating configuration metadata (`ReportConfig`) from raw row data makes reports portable across datasets and allows graceful partial recovery when column schemas differ.
+  
+### PROMPT-05: Leak-Free Machine Learning Workbench & What-If Inference
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Build a leak-free `scikit-learn` pipeline engine (`core/ml_pipeline.py`) supporting all 4 mandatory algorithms (`LinearRegression`, `LogisticRegression`, `SVC`, `GaussianNB`) plus `RandomForest`, chronological time-series splitting, held-out evaluation diagnostics, and single-row What-If inference.
+- **Exact Prompt:**
+  > Read `GEMINI.md` and `core/contracts.py` before writing code.  
+  > Task — Phase 5 (Leak-Free Machine Learning Workbench & What-If Inference):  
+  > 1. Implement `core/ml_pipeline.py` (pure Python, zero streamlit imports, zero `inplace=True`) using `MLConfig` from `core/contracts.py` and `MLConfigurationError` / `EmptyDatasetError` from `core/exceptions.py`:  
+  >   - `validate_ml_config(df: pd.DataFrame, config: MLConfig, column_types: dict[str, str]) -> list[str]`:  
+  >     - Validates that `target_col` and all `feature_cols` exist in `df` and `target_col` is not in `feature_cols`.  
+  >     - For regression, verifies `target_col` is numeric (raising `MLConfigurationError` if categorical/boolean/datetime).  
+  >     - For classification, verifies `target_col` is categorical or boolean (or low-cardinality discrete) with at least 2 distinct classes, and validates `positive_class` for binary classification (defaulting cleanly if omitted).  
+  >     - If `df` contains a datetime column and `config.split_strategy == "random"`, returns a proactive UX warning recommending `"chronological"` split to avoid temporal look-ahead bias (and raises `MLConfigurationError` if `split_strategy == "chronological"` is selected without a valid `datetime_col`).  
+  >   - `build_preprocessor(feature_cols: list[str], column_types: dict[str, str]) -> ColumnTransformer`:  
+  >     - Numeric features: `Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler())])`.  
+  >     - Categorical/boolean features: `Pipeline([("imputer", SimpleImputer(strategy="most_frequent")), ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=False))])` (strictly `sparse_output=False` so `GaussianNB` never fails on sparse matrices).  
+  >   - `train_and_evaluate(df: pd.DataFrame, config: MLConfig, column_types: dict[str, str]) -> dict`:  
+  >     - Drops rows where `target_col` is `NaN`, checks minimum observation count (raising `MLConfigurationError` if `< 10` valid rows).  
+  >     - Splits `X, y` before fitting any preprocessing: supports reproducible `train_test_split(..., test_size=config.test_size, random_state=config.random_seed)` (with stratification when safe for classification) and chronological split (sorting by `config.datetime_col` ascending and slicing `iloc[:split_idx]` / `iloc[split_idx:]`).  
+  >     - Instantiates the selected model (`LinearRegression`, `LogisticRegression(max_iter=1000, random_state=seed)`, `SVC(probability=True, random_state=seed)`, `GaussianNB`, and optional `RandomForestRegressor`/`RandomForestClassifier(random_state=seed)`) inside a single `sklearn.pipeline.Pipeline([("preprocessor", preprocessor), ("model", estimator)])` and calls `.fit(X_train, y_train)` strictly on training data.  
+  >     - Evaluates strictly on `X_test, y_test`:  
+  >       - Regression: computes `mae`, `rmse`, `r2`, builds Plotly `go.Figure` plots for `actual_vs_predicted` (with ideal $y=x$ reference line) and residuals scatter, and includes metric explanations/limitations.  
+  >       - Classification: computes `accuracy`, `precision`, `recall`, `f1` (explicitly respecting `positive_class` for binary targets and weighted average for multiclass), builds a Plotly `go.Figure` `confusion_matrix` heatmap, and includes metric explanations/limitations.  
+  >     - Builds a `predictions_df` (`X_test` + actual + predicted + class probabilities if classification) ready for CSV export, and returns the fitted pipeline, metrics, figures, `predictions_df`, `feature_metadata` (min/max/median for numeric features and unique categories/mode for categorical features to power the UI What-If Simulator), and warnings.  
+  >   - `predict_single_instance(fitted_pipeline: Pipeline, input_values: dict[str, Any]) -> dict`: runs single-row inference for the interactive What-If Simulator, returning predicted target and class probabilities (if classification).  
+  > 2. Write comprehensive unit tests in `tests/test_ml_pipeline.py` testing:  
+  >   - All 4 mandatory algorithms (`linear_regression`, `logistic_regression`, `svc`, `naive_bayes`) + `random_forest` across `data/retail_sales.csv`, `data/student_performance.xlsx`, and `data/industrial_sensors.csv` (including chronological split on `industrial_sensors.csv`).  
+  >   - Zero data leakage verification (confirming `StandardScaler.mean_` matches `X_train` mean, not full `X` mean).  
+  >   - Edge cases: target in features, regression on text target, single-class test split after chronological slicing, `GaussianNB` with categorical features (`sparse_output=False`), and `predict_single_instance` What-If inference.  
+  > 3. Run `pytest -v -W default` to verify Phases 1–5 pass, and summarize edge cases/safeguards for `PROMPT-05`.
+- **Generated Output:**
+  * Enhanced `MLConfig` in `core/contracts.py` (`positive_class`, `random_seed` alias), created `core/ml_pipeline.py` (`validate_ml_config`, `build_preprocessor`, `train_and_evaluate`, `predict_single_instance`), and created `tests/test_ml_pipeline.py`.
+- **Student Intervention & Debugging:**
+  * **Edge Cases & Fixes:** Caught and resolved two critical framework interactions: (1) Pandas 3.0 `StringDtype`/`Int64` `pd.NA` values trigger `TypeError: boolean value of NA is ambiguous` inside scikit-learn 1.9's `SimpleImputer` and `OneHotEncoder`, solved via stateless normalization to `float64`/`object` with `np.nan` prior to splitting; (2) enforced `OneHotEncoder(sparse_output=False)` so `GaussianNB` never fails on sparse matrices, plus post-split single-class guards for chronological slicing.
+- **Validation Evidence:**
+  * Executed `pytest -v -W default` across Phases 1–5 — **77 passed in 5.15s** across all 3 domain datasets, including explicit verification that `StandardScaler.mean_` matches `X_train` rather than the full dataset.
+- **Reflection:**
+  * Encapsulating imputation, scaling, and encoding inside `sklearn.pipeline.Pipeline` + `ColumnTransformer` fitted exclusively on `X_train` prevents data leakage and allows seamless single-row inference in the What-If simulator.

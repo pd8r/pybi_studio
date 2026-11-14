@@ -194,6 +194,7 @@ class MLConfig(BaseModel):
         datetime_col: Timestamp column required when `split_strategy == 'chronological'`.
         test_size: Fraction of rows reserved for the held-out test set.
         random_state: Seed for reproducible random splitting and estimators.
+        positive_class: Optional positive label for binary classification metrics.
         numeric_imputation: Strategy for imputing missing numeric features inside Pipeline.
         categorical_imputation: Strategy for imputing missing categorical features inside Pipeline.
         scale_numeric: Whether to apply StandardScaler to numeric features inside Pipeline.
@@ -208,10 +209,26 @@ class MLConfig(BaseModel):
     datetime_col: str | None = None
     test_size: float = Field(default=0.2, gt=0.0, lt=1.0)
     random_state: int = Field(default=42, ge=0)
+    positive_class: Any | None = None
     numeric_imputation: Literal["mean", "median", "most_frequent"] = "median"
     categorical_imputation: Literal["most_frequent", "constant"] = "most_frequent"
     scale_numeric: bool = True
     hyperparams: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_random_seed_alias(cls, data: Any) -> Any:
+        """Accept 'random_seed' as an alias for 'random_state'."""
+        if isinstance(data, dict) and "random_seed" in data and "random_state" not in data:
+            copied = dict(data)
+            copied["random_state"] = copied.pop("random_seed")
+            return copied
+        return data
+
+    @property
+    def random_seed(self) -> int:
+        """Alias returning `random_state` for caller convenience."""
+        return self.random_state
 
     @field_validator("feature_cols")
     @classmethod
