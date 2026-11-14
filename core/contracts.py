@@ -17,12 +17,13 @@ LogicalType = Literal["numeric", "categorical", "datetime", "boolean"]
 CleaningOperation = Literal[
     "drop_duplicates",
     "drop_missing_rows",
-    "drop_columns",
-    "impute_missing",
-    "cast_type",
-    "clip_outliers",
-    "trim_whitespace",
-    "rename_column",
+    "impute_mean",
+    "impute_median",
+    "impute_mode",
+    "impute_constant",
+    "cast_numeric",
+    "cast_categorical",
+    "cast_datetime",
 ]
 FilterOperator = Literal[
     "range",

@@ -9,6 +9,7 @@ This document records design decisions, architectural constraints, and edge-case
 | Prompt ID | Phase | Summary | Key Files |
 | :--- | :--- | :--- | :--- |
 | `PROMPT-01` | Phase 1 | Scaffolding, shared Pydantic contracts, custom exceptions, data ingestion/profiling, synthetic datasets, and unit tests | `core/exceptions.py`, `core/contracts.py`, `core/data_manager.py`, `data/*`, `tests/*` |
+| `PROMPT-02` | Phase 2 | Non-destructive data cleaning recipe engine, delta metrics, and Pandas 3.0 dtype safeguards | `core/contracts.py`, `core/data_cleaner.py`, `tests/test_data_cleaning.py` |
 
 ---
 
@@ -37,3 +38,31 @@ This document records design decisions, architectural constraints, and edge-case
   * Executed `pytest -v -W default` — **23 passed in 0.47s** with zero warnings across all 3 domain datasets.
 - **Reflection:**
   * Learned that `pd.to_datetime(..., errors="coerce")` is overly permissive on short hyphenated strings in newer Pandas versions and requires structural regex validation first.
+  
+### PROMPT-02: Non-Destructive Data Cleaning Recipe Engine
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Implement a non-destructive, recipe-based cleaning engine (`core/data_cleaner.py`) supporting all 9 cleaning operations, before/after delta metrics, and strict `raw_df` immutability.
+- **Exact Prompt:**
+  > Read `GEMINI.md` and `core/contracts.py` before writing code.  
+  > Task — Phase 2 (Non-Destructive Data Cleaning Recipe Engine):  
+  > 1. Implement `core/data_cleaner.py` (pure Python, zero streamlit imports, zero `inplace=True`) using the `CleaningStep` contract from `core/contracts.py` and custom exceptions from `core/exceptions.py`:  
+  >   - `apply_cleaning_step(df, step: CleaningStep) -> tuple[pd.DataFrame, dict]`: executes a single step on a copy of `df` and returns `(cleaned_df, step_report)` detailing rows removed, cells imputed, or invalid cast counts. Support all 9 operations in `CleaningStep`:  
+  >     - `drop_duplicates`: removes exact duplicate rows across specified columns (or all columns if `step.columns` is empty).  
+  >     - `drop_missing_rows`: drops rows with `NaN` in `step.columns` (or all columns if empty).  
+  >     - `impute_mean`, `impute_median`, `impute_mode`, `impute_constant`: validates column compatibility (e.g., raises `IncompatibleSelectionError` if `impute_mean`/`impute_median` is applied to non-numeric columns or a 100% `NaN` column).  
+  >     - `cast_numeric`, `cast_categorical`, `cast_datetime`: converts target columns cleanly, tracks how many non-null values failed conversion and became `NaN`, and includes that count in `step_report` warnings.  
+  >   - `run_cleaning_recipe(raw_df, recipe: list[CleaningStep]) -> tuple[pd.DataFrame, list[dict]]`: sequentially executes a list of `CleaningStep` objects starting from `raw_df.copy()`, guaranteeing `raw_df` is never mutated.  
+  >   - `compute_cleaning_delta(raw_df, cleaned_df) -> dict`: computes before/after summary metrics (row count delta, missing cell reduction %, duplicate count delta, and memory delta in KB) for UI delta cards.  
+  > 2. Write comprehensive unit tests in `tests/test_data_cleaning.py` testing:  
+  >   - Strict immutability of `raw_df` across multi-step recipes.  
+  >   - Edge cases: imputing mean on a 100% `NaN` column, imputing mean on a text column, casting `"abc"` to numeric (verifying invalid cast warning counts), and recipes that drop 100% of rows (raising `EmptyDatasetError`).  
+  >   - End-to-end cleaning recipes on `data/retail_sales.csv`, `data/student_performance.xlsx`, and `data/industrial_sensors.csv`.  
+  > 3. Run `pytest -v` to verify Phase 1 + Phase 2 pass, and summarize any edge cases/fixes for `PROMPT-02` in `docs/prompt_traceability.md`.
+- **Generated Output:**
+  * Updated `CleaningOperation` in `core/contracts.py`, created `core/data_cleaner.py` (`apply_cleaning_step`, `run_cleaning_recipe`, `compute_cleaning_delta`), and created `tests/test_data_cleaning.py`.
+- **Student Intervention & Debugging:**
+  * **Edge Cases Enforced:** Verified Pandas 3.0 compatibility before finalizing: nullable `Int64` columns are upcast to `float64` prior to mean/median imputation to avoid `TypeError`, `CategoricalDtype` columns register unseen constant fill values before `fillna()`, and categorical casting uses `.where(series.isna(), ...)` so missing values are not converted into literal `"nan"` strings.
+- **Validation Evidence:**
+  * Executed `pytest -v -W default` across Phase 1 and Phase 2 — **39 passed in 0.82s** with zero warnings across all 3 domain datasets.
+- **Reflection:**
+  * Storing transformations as an ordered `CleaningStep` recipe rather than mutating DataFrames in place guarantees clean undo/redo behavior and exact before/after delta reporting without risking state corruption.
