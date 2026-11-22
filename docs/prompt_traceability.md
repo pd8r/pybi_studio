@@ -14,6 +14,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-04` | Phase 4 | JSON report serialization, cross-dataset schema compatibility validator, and CSV export | `core/contracts.py`, `core/persistence.py`, `tests/test_persistence.py` |
 | `PROMPT-05` | Phase 5 | Leak-free scikit-learn ML pipeline, chronological splitting, held-out diagnostics, and What-If inference | `core/contracts.py`, `core/ml_pipeline.py`, `tests/test_ml_pipeline.py` |
 | `PROMPT-06` | Phase 6 | 4-Workspace Streamlit UI, session state manager, AppTest end-to-end suite (UC-01–UC-06), and README | `app.py`, `ui/*`, `tests/test_end_to_end.py`, `README.md` |
+| `PROMPT-07` | Phase 7 | Executive Studio UI overhaul: custom theme, segmented nav, split-pane workspaces, and unified Plotly styling | `.streamlit/config.toml`, `app.py`, `ui/*` |
 
 ---
 
@@ -195,3 +196,30 @@ This document records design decisions, architectural constraints, and edge-case
   * Executed `pytest -v -W default` across Phases 1–6 — **80 passed in 6.44s** across all 3 domain datasets (`retail_sales.csv`, `student_performance.xlsx`, `industrial_sensors.csv`), plus verified clean headless startup via `streamlit run app.py --server.headless true`.
 - **Reflection:**
   * Keeping 100% of business logic inside pure-Python `core/` modules made wiring the 4 Streamlit workspaces clean and enabled automated end-to-end testing via `AppTest`.
+### PROMPT-07: Executive Studio UI & UX Overhaul
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Upgrade the presentation layer (`.streamlit/config.toml`, `app.py`, `ui/*`) to a cohesive dark-slate/electric-blue studio design with split-pane workspaces and unified Plotly theming without modifying any `core/` modules.
+- **Exact Prompt:**
+  > Read GEMINI.md, app.py, and all files in ui/. Do NOT modify any files inside core/—keep all business logic 100% intact.
+  > Task — Phase 7 (Executive Studio UI & UX Overhaul):
+  > Upgrade the visual design, typography, color system, and workspace layouts across .streamlit/config.toml, app.py, and ui/ so PyBI Studio looks like a modern, executive BI & ML web application (inspired by Linear, Vercel, and Power BI):
+  > 1. Custom Theme & Global Design System (.streamlit/config.toml + app.py CSS):
+  >   - Create .streamlit/config.toml replacing Streamlit's default red accent with a cohesive dark slate & electric blue/cyan palette (primaryColor="#3B82F6", backgroundColor="#090D16", secondaryBackgroundColor="#111827", textColor="#F3F4F6").
+  >   - Inject clean CSS in app.py refining typography, subtle 1px solid rgba(255, 255, 255, 0.08) card borders, softer rounded corners (10px), cleaner metric typography, tighter vertical padding, and styled st.tabs / pill buttons.
+  >   - Replace the st.radio workspace switcher in app.py with st.segmented_control (since we are on Streamlit 1.58) styled as a sleek full-width studio navigation bar (1. Data & Prep, 2. Visual Canvas, 3. Report Builder, 4. ML Studio).
+  > 2. Unified Plotly Chart Styling (ui/components/chart_theme.py):
+  >   - Create a lightweight UI helper style_figure_for_ui(fig) called in ui/ before st.plotly_chart(...) that sets paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(17,24,39,0.45)", crisp subtle gridlines, clean Inter/sans-serif font colors, and cohesive modern color palettes so every chart blends seamlessly into its card container.
+  > 3. Split-Pane Studio Layouts & Micro-Polish Across Workspaces:
+  >   - ui/workspace_data.py: Wrap the top 5 dataset profile metrics (Rows, Columns, Duplicates, Missing Cells, Memory) in matching bordered cards (st.container(border=True)). Arrange the Add Cleaning Step form and Active Recipe & Before/After Delta Cards side-by-side (st.columns([1.05, 1.35])), and fix ↓ -0.0% reduced in ui/components/kpi_cards.py so zero change displays cleanly as 0.0% reduced.
+  >   - ui/workspace_canvas.py: Use an asymmetric 2-column studio layout (st.columns([1, 2.2], gap="large")): place compact KPI & Chart Builders (organized with st.tabs(["+ Add Chart", "+ Add KPI"])) on the left, and render the Executive KPI Strip + Live Preview & Saved Dashboard Grid (2 charts per row) on the right so users build and inspect dashboards side-by-side without scrolling.
+  >   - ui/workspace_ml.py: Use an asymmetric 2-column workbench layout (st.columns([1, 2.2], gap="large")): place Experiment Setup on the left, and render Held-Out Metrics, Diagnostic Plots (2-column side-by-side for Actual vs. Predicted and Residuals), Leaderboard, and the Interactive What-If Simulator on the right. Format regression What-If predictions cleanly (f"{pred:,.4f}" or f"{pred:,.2f}") inside a highlighted result card instead of raw 14-decimal floats.
+  > 4. Verification:
+  >   - Run pytest -v (confirming all 80 existing tests including AppTest end-to-end tests still pass) and verify streamlit run app.py launches cleanly with zero errors. Summarize the UI upgrades so I can log PROMPT-07 in docs/prompt_traceability.md.
+- **Generated Output:**
+  - Created `.streamlit/config.toml` and `ui/components/chart_theme.py`, updated `app.py` with `st.segmented_control` workspace navigation and global CSS, and refactored `ui/workspace_data.py`, `ui/workspace_canvas.py`, and `ui/workspace_ml.py` into asymmetric split-pane layouts.
+- **Student Intervention & Debugging:**
+  - **Architectural Isolation:** Verified zero modifications inside `core/` during the UI refactor, fixed double-negative delta formatting (`0.0% reduced`), wrapped profile metrics in bordered containers, and formatted What-If regression outputs inside a highlighted result card.
+- **Validation Evidence:**
+  - Re-ran `pytest -v` (all 80 unit and `AppTest` end-to-end tests passed) and verified all 4 workspaces visually in the browser.
+- **Reflection:**
+  - Strict decoupling between `core/` and `ui/` allowed a complete visual and layout overhaul in a single pass with zero regressions in data cleaning, BI filtering, or ML pipelines.

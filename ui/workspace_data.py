@@ -110,11 +110,17 @@ def _render_profile_overview() -> None:
     stats = profile["dataset_stats"]
     st.subheader("🔍 Automated Dataset Profile & Quality Audit")
     m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("Rows", f"{stats['row_count']:,}")
-    m2.metric("Columns", f"{stats['column_count']:,}")
-    m3.metric("Duplicates", f"{stats['duplicate_row_count']:,}")
-    m4.metric("Missing Cells", f"{stats['total_missing_pct']:.1f}%")
-    m5.metric("Memory", f"{stats['memory_kb']:.1f} KB")
+    metric_cards = [
+        (m1, "Rows", f"{stats['row_count']:,}"),
+        (m2, "Columns", f"{stats['column_count']:,}"),
+        (m3, "Duplicates", f"{stats['duplicate_row_count']:,}"),
+        (m4, "Missing Cells", f"{stats['total_missing_pct']:.1f}%"),
+        (m5, "Memory", f"{stats['memory_kb']:.1f} KB"),
+    ]
+    for col_box, label, val in metric_cards:
+        with col_box:
+            with st.container(border=True):
+                st.metric(label, val)
 
     warnings = profile.get("warnings", [])
     if warnings:
@@ -160,25 +166,22 @@ def _render_cleaning_recipe_builder() -> None:
 
     st.subheader("🧹 Non-Destructive Cleaning Recipe")
     delta = compute_cleaning_delta(raw_df, cleaned_df)
-    render_cleaning_delta_cards(delta)
+    left_pane, right_pane = st.columns([1.05, 1.35], gap="large")
 
-    with st.container(border=True):
-        st.markdown("**Add Cleaning Step**")
-        c_op, c_cols, c_param = st.columns([2, 3, 2])
-        with c_op:
+    with left_pane:
+        with st.container(border=True):
+            st.markdown("**Add Cleaning Step**")
             operation = st.selectbox(
                 "Operation",
                 options=list(CLEANING_OPERATIONS),
                 key="clean_op_select",
             )
-        with c_cols:
             available_cols = list(cleaned_df.columns)
             target_cols = st.multiselect(
                 "Target Columns (leave empty for all-columns on row drops)",
                 options=available_cols,
                 key="clean_cols_select",
             )
-        with c_param:
             params: dict[str, Any] = {}
             if operation == "impute_constant":
                 const_val = st.text_input("Constant Value", value="Unknown", key="clean_const_val")
@@ -190,64 +193,69 @@ def _render_cleaning_recipe_builder() -> None:
                 how_choice = st.selectbox("Mode", options=["any", "all"], key="clean_miss_how")
                 params["how"] = how_choice
 
-        if st.button("➕ Add Step to Recipe", type="primary"):
-            try:
-                step = CleaningStep(operation=operation, columns=target_cols, params=params)
-                candidate_steps = [*st.session_state.get("cleaning_steps", []), step]
-                prev_steps = list(st.session_state.get("cleaning_steps", []))
-                st.session_state["cleaning_steps"] = candidate_steps
-                msgs = recompute_pipeline_state()
-                if msgs:
-                    st.session_state["cleaning_steps"] = prev_steps
-                    recompute_pipeline_state()
-                    for m in msgs:
-                        st.error(m)
-                else:
-                    st.rerun()
-            except (PyBIError, ValueError) as exc:
-                st.error(f"Invalid cleaning step: {exc}")
+            if st.button("➕ Add Step to Recipe", type="primary", width="stretch"):
+                try:
+                    step = CleaningStep(operation=operation, columns=target_cols, params=params)
+                    candidate_steps = [*st.session_state.get("cleaning_steps", []), step]
+                    prev_steps = list(st.session_state.get("cleaning_steps", []))
+                    st.session_state["cleaning_steps"] = candidate_steps
+                    msgs = recompute_pipeline_state()
+                    if msgs:
+                        st.session_state["cleaning_steps"] = prev_steps
+                        recompute_pipeline_state()
+                        for m in msgs:
+                            st.error(m)
+                    else:
+                        st.rerun()
+                except (PyBIError, ValueError) as exc:
+                    st.error(f"Invalid cleaning step: {exc}")
 
-    steps: list[CleaningStep] = st.session_state.get("cleaning_steps", [])
-    reports: list[dict[str, Any]] = st.session_state.get("cleaning_reports", [])
-    if steps:
-        st.markdown("**Active Recipe Pipeline**")
-        for idx, step in enumerate(steps):
-            report = reports[idx] if idx < len(reports) else {}
-            cols_label = ", ".join(step.columns) if step.columns else "ALL COLUMNS"
-            c_tog, c_desc, c_del = st.columns([1, 6, 1])
-            with c_tog:
-                enabled = st.checkbox("On", value=step.enabled, key=f"step_en_{step.step_id}")
-                if enabled != step.enabled:
-                    steps[idx] = step.model_copy(update={"enabled": enabled})
-                    st.session_state["cleaning_steps"] = steps
+    with right_pane:
+        render_cleaning_delta_cards(delta)
+        steps: list[CleaningStep] = st.session_state.get("cleaning_steps", [])
+        reports: list[dict[str, Any]] = st.session_state.get("cleaning_reports", [])
+        with st.container(border=True):
+            st.markdown("**Active Recipe Pipeline**")
+            if not steps:
+                st.caption("No cleaning steps applied yet. Add a step on the left to transform `cleaned_df` non-destructively.")
+            else:
+                for idx, step in enumerate(steps):
+                    report = reports[idx] if idx < len(reports) else {}
+                    cols_label = ", ".join(step.columns) if step.columns else "ALL COLUMNS"
+                    c_tog, c_desc, c_del = st.columns([1, 6, 1])
+                    with c_tog:
+                        enabled = st.checkbox("On", value=step.enabled, key=f"step_en_{step.step_id}")
+                        if enabled != step.enabled:
+                            steps[idx] = step.model_copy(update={"enabled": enabled})
+                            st.session_state["cleaning_steps"] = steps
+                            recompute_pipeline_state()
+                            st.rerun()
+                    with c_desc:
+                        summary_parts = [f"**{idx + 1}. `{step.operation}`** on `{cols_label}`"]
+                        if report.get("skipped"):
+                            summary_parts.append("_(skipped)_")
+                        else:
+                            if report.get("rows_removed", 0) > 0:
+                                summary_parts.append(f"rows removed: `{report['rows_removed']}`")
+                            if report.get("cells_imputed", 0) > 0:
+                                summary_parts.append(f"cells imputed: `{report['cells_imputed']}`")
+                            invalids = {k: v for k, v in report.get("invalid_cast_counts", {}).items() if v > 0}
+                            if invalids:
+                                summary_parts.append(f"invalid casts → NaN: `{invalids}`")
+                        st.markdown(" · ".join(summary_parts))
+                        for w in report.get("warnings", []):
+                            st.caption(f"⚠️ {w}")
+                    with c_del:
+                        if st.button("🗑️", key=f"step_del_{step.step_id}", help="Remove step"):
+                            st.session_state["cleaning_steps"] = [s for s in steps if s.step_id != step.step_id]
+                            for m in recompute_pipeline_state():
+                                st.warning(m)
+                            st.rerun()
+
+                if st.button("Clear Entire Cleaning Recipe", width="stretch"):
+                    st.session_state["cleaning_steps"] = []
                     recompute_pipeline_state()
                     st.rerun()
-            with c_desc:
-                summary_parts = [f"**{idx + 1}. `{step.operation}`** on `{cols_label}`"]
-                if report.get("skipped"):
-                    summary_parts.append("_(skipped)_")
-                else:
-                    if report.get("rows_removed", 0) > 0:
-                        summary_parts.append(f"rows removed: `{report['rows_removed']}`")
-                    if report.get("cells_imputed", 0) > 0:
-                        summary_parts.append(f"cells imputed: `{report['cells_imputed']}`")
-                    invalids = {k: v for k, v in report.get("invalid_cast_counts", {}).items() if v > 0}
-                    if invalids:
-                        summary_parts.append(f"invalid casts → NaN: `{invalids}`")
-                st.markdown(" · ".join(summary_parts))
-                for w in report.get("warnings", []):
-                    st.caption(f"⚠️ {w}")
-            with c_del:
-                if st.button("🗑️", key=f"step_del_{step.step_id}", help="Remove step"):
-                    st.session_state["cleaning_steps"] = [s for s in steps if s.step_id != step.step_id]
-                    for m in recompute_pipeline_state():
-                        st.warning(m)
-                    st.rerun()
-
-        if st.button("Clear Entire Cleaning Recipe"):
-            st.session_state["cleaning_steps"] = []
-            recompute_pipeline_state()
-            st.rerun()
 
 
 def _render_data_previews() -> None:

@@ -14,37 +14,147 @@ from ui.workspace_reports import render_reports_workspace
 
 CUSTOM_CSS = """
 <style>
-    .block-container {
-        padding-top: 1.4rem;
-        padding-bottom: 2rem;
+    html, body, [class*="css"] {
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
+    .block-container {
+        padding-top: 1.1rem;
+        padding-bottom: 1.75rem;
+        max-width: 1520px;
+    }
+    hr {
+        margin: 0.9rem 0;
+        border-color: rgba(255, 255, 255, 0.08);
+    }
+    /* Header Banner */
     .pybi-header {
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
         align-items: center;
-        padding: 0.9rem 1.25rem;
-        border-radius: 0.75rem;
-        border: 1px solid rgba(128, 128, 128, 0.25);
-        background: linear-gradient(135deg, rgba(242, 200, 17, 0.12), rgba(37, 99, 235, 0.08));
-        margin-bottom: 1rem;
+        gap: 0.75rem;
+        padding: 0.85rem 1.25rem;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: linear-gradient(
+            135deg,
+            rgba(59, 130, 246, 0.14) 0%,
+            rgba(6, 182, 212, 0.08) 50%,
+            rgba(17, 24, 39, 0.92) 100%
+        );
+        margin-bottom: 0.75rem;
     }
     .pybi-brand {
-        font-size: 1.45rem;
+        font-size: 1.35rem;
         font-weight: 700;
-        letter-spacing: -0.02em;
+        letter-spacing: -0.025em;
+        color: #F9FAFB;
+    }
+    .pybi-brand-accent {
+        color: #38BDF8;
     }
     .pybi-subtitle {
-        font-size: 0.88rem;
-        opacity: 0.8;
+        font-size: 0.84rem;
+        color: #9CA3AF;
+        margin-top: 0.1rem;
     }
     .pybi-badge {
-        display: inline-block;
-        padding: 0.35rem 0.75rem;
+        display: inline-flex;
+        align-items: center;
+        padding: 0.35rem 0.85rem;
         border-radius: 999px;
-        border: 1px solid rgba(128, 128, 128, 0.3);
-        font-size: 0.84rem;
+        border: 1px solid rgba(56, 189, 248, 0.32);
+        background: rgba(17, 24, 39, 0.75);
+        color: #E0F2FE;
+        font-size: 0.82rem;
         font-weight: 600;
+        font-variant-numeric: tabular-nums;
+    }
+    /* Bordered Card Containers & Expanders */
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        border: 1px solid rgba(255, 255, 255, 0.08) !important;
+        border-radius: 10px !important;
+        background-color: rgba(17, 24, 39, 0.55);
+    }
+    [data-testid="stExpander"] {
+        border: 1px solid rgba(255, 255, 255, 0.08) !important;
+        border-radius: 10px !important;
+        background-color: rgba(17, 24, 39, 0.45);
+    }
+    /* Crisp Metric Typography */
+    [data-testid="stMetricLabel"] {
+        font-size: 0.78rem !important;
+        font-weight: 600 !important;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #9CA3AF !important;
+    }
+    [data-testid="stMetricValue"] {
+        font-size: 1.45rem !important;
+        font-weight: 700 !important;
+        letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums;
+        color: #F9FAFB !important;
+    }
+    [data-testid="stMetricDelta"] {
+        font-size: 0.78rem !important;
+        font-variant-numeric: tabular-nums;
+    }
+    /* Segmented Control Studio Nav Bar */
+    [data-testid="stSegmentedControl"] {
+        background: rgba(17, 24, 39, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 10px;
+        padding: 0.25rem;
+    }
+    [data-testid="stSegmentedControl"] button {
+        border-radius: 8px !important;
+        font-weight: 600 !important;
+        font-size: 0.88rem !important;
+        transition: all 0.15s ease;
+    }
+    /* Tabs & Pill Buttons */
+    [data-baseweb="tab-list"] {
+        gap: 0.4rem;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    [data-baseweb="tab"] {
+        border-radius: 8px 8px 0 0 !important;
+        padding: 0.45rem 0.9rem !important;
+        font-weight: 600 !important;
+        font-size: 0.85rem !important;
+    }
+    .stButton > button, .stDownloadButton > button {
+        border-radius: 8px !important;
+        font-weight: 600 !important;
+        border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    }
+    .stButton > button[kind="primary"] {
+        background: linear-gradient(135deg, #3B82F6, #0284C7) !important;
+        border: 1px solid rgba(56, 189, 248, 0.45) !important;
+        color: #FFFFFF !important;
+    }
+    /* Highlighted What-If Result Card */
+    .pybi-whatif-card {
+        padding: 1rem 1.15rem;
+        border-radius: 10px;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        background: linear-gradient(135deg, rgba(59, 130, 246, 0.18), rgba(6, 182, 212, 0.10));
+    }
+    .pybi-whatif-label {
+        font-size: 0.76rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #93C5FD;
+        margin-bottom: 0.3rem;
+    }
+    .pybi-whatif-value {
+        font-size: 1.75rem;
+        font-weight: 700;
+        color: #F9FAFB;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.02em;
     }
 </style>
 """
@@ -70,9 +180,9 @@ def _render_studio_header() -> None:
         f"""
         <div class="pybi-header">
             <div>
-                <div class="pybi-brand">⚡ PyBI Studio</div>
+                <div class="pybi-brand">⚡ PyBI <span class="pybi-brand-accent">Studio</span></div>
                 <div class="pybi-subtitle">
-                    Domain-Agnostic Business Intelligence, Portable Reporting & Leak-Free ML Workbench
+                    Domain-Agnostic Business Intelligence, Portable Reporting &amp; Leak-Free ML Workbench
                 </div>
             </div>
             <div class="pybi-badge">{badge_text}</div>
@@ -93,13 +203,18 @@ def main() -> None:
     init_session_state()
     _render_studio_header()
 
-    active_ws = st.radio(
+    active_ws = st.segmented_control(
         "Workspace Navigation",
         options=list(WORKSPACES),
-        horizontal=True,
+        selection_mode="single",
+        default=WORKSPACES[0],
+        required=True,
         key="active_workspace",
         label_visibility="collapsed",
+        width="stretch",
     )
+    if not active_ws:
+        active_ws = WORKSPACES[0]
     st.divider()
 
     try:

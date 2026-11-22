@@ -215,7 +215,7 @@ class TestStreamlitAppEndToEnd:
 
         # Navigate across all 4 workspaces cleanly
         for ws in ("2. Visual Canvas", "3. Report Builder", "4. ML Studio", "1. Data & Prep"):
-            at.radio(key="active_workspace").set_value(ws).run()
+            at.segmented_control(key="active_workspace").set_value(ws).run()
             assert not at.exception
 
         # Switch dataset to student_performance.xlsx -> verify clean state reset (UC-06)

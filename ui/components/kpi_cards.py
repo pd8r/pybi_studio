@@ -68,13 +68,25 @@ def render_cleaning_delta_cards(delta: dict[str, Any]) -> None:
             )
     with c2:
         with st.container(border=True):
+            reduction_pct = float(delta["missing_reduction_pct"])
+            if delta["raw_missing_cells"] == 0:
+                missing_delta_text = "0 missing"
+                missing_delta_color = "off"
+            elif abs(reduction_pct) < 1e-9:
+                missing_delta_text = "0.0% reduced"
+                missing_delta_color = "off"
+            elif reduction_pct > 0:
+                missing_delta_text = f"-{reduction_pct:.1f}% reduced"
+                missing_delta_color = "normal"
+            else:
+                missing_delta_text = f"+{abs(reduction_pct):.1f}% missing"
+                missing_delta_color = "inverse"
+
             st.metric(
                 label="Missing Cells",
                 value=f"{delta['cleaned_missing_cells']:,}",
-                delta=f"-{delta['missing_reduction_pct']:.1f}% reduced"
-                if delta["raw_missing_cells"] > 0
-                else "0 missing",
-                delta_color="normal" if delta["missing_cell_delta"] <= 0 else "inverse",
+                delta=missing_delta_text,
+                delta_color=missing_delta_color,
             )
     with c3:
         with st.container(border=True):
