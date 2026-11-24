@@ -210,7 +210,7 @@ def _render_pinned_dashboard(
                         for warn in warnings:
                             st.info(warn, icon=":material/info:")
                         st.plotly_chart(
-                            style_figure_for_ui(fig, height=340),
+                            style_figure_for_ui(fig, height=340, show_title=False),
                             width="stretch",
                             key=f"dash_chart_{spec.chart_id}",
                         )

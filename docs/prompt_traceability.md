@@ -16,6 +16,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-06` | Phase 6 | 4-Workspace Streamlit UI, session state manager, AppTest end-to-end suite (UC-01–UC-06), and README | `app.py`, `ui/*`, `tests/test_end_to_end.py`, `README.md` |
 | `PROMPT-07` | Phase 7 | Executive Studio UI overhaul: custom theme, segmented nav, split-pane workspaces, and unified Plotly styling | `.streamlit/config.toml`, `app.py`, `ui/*` |
 | `PROMPT-08` | Phase 8 | Replaced all UI emojis with offline Lucide SVG section headers and native Material icons | `ui/components/icons.py`, `app.py`, `ui/*`, `tests/test_end_to_end.py` |
+| `PROMPT-09` | Phase 9 | UI chart & chrome polish: donut slice label layout, deduplicated pinned card titles, and dev chrome removal | `app.py`, `ui/workspace_canvas.py`, `ui/components/chart_theme.py` |
 
 ---
 
@@ -256,3 +257,21 @@ This document records design decisions, architectural constraints, and edge-case
   - Executed `pytest -v` (all 80 unit and `AppTest` integration tests passed) and verified all 4 workspaces visually in the browser.
 - **Reflection:**
   - Using inline Lucide SVGs for structural headers alongside native Material icons on interactive widgets creates a unified SaaS visual language with zero runtime network dependencies.
+### PROMPT-09: Pinned Card Title Deduplication, Donut Chart Layout & Chrome Cleanup
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Resolve visual overlap on high-cardinality pie/donut charts, eliminate duplicate titles inside pinned dashboard cards, and hide Streamlit's default developer deploy button while keeping `core/` untouched.
+- **Exact Prompt:**
+  > Read GEMINI.md, app.py, and ui/. Do NOT modify any files inside core/.
+  > Task — Phase 9 (Visual Polish: Donut Label Fix, Native Card Titles & Dev Chrome Cleanup):
+  > 1. Hide Dev Chrome (app.py): Hide [data-testid="stAppDeployButton"] via CSS while keeping the sidebar toggle cleanly styled.
+  > 2. Clean Pinned Card Headers (ui/workspace_canvas.py & ui/components/chart_theme.py): When rendering pinned dashboard cards that already show the title in the card header, clear fig.layout.title.text so the title isn't repeated twice inside the same card.   
+  > 3. Fix High-Cardinality Pie/Donut Label Overlap (ui/components/chart_theme.py): Style pie traces with hole=0.45, textposition="inside", insidetextorientation="radial", textinfo="percent", and a right-aligned vertical legend (x=1.02, y=0.5) so small slice percentages never collide with legend items.   
+  > 4. Verify: Run pytest -v and confirm all 80 tests pass.
+- **Generated Output:**
+  - Updated `app.py` CSS to hide `[data-testid="stAppDeployButton"]`, updated `ui/workspace_canvas.py` to suppress inner Plotly titles on pinned dashboard cards, and updated `ui/components/chart_theme.py` to style `pie` traces as donuts (`hole=0.45`, `textposition="inside"`, `insidetextorientation="radial"`) with a right-aligned vertical legend (`x=1.02`, `y=0.5`).
+- **Student Intervention & Debugging:**
+  - **Visual Audit & Isolation:** Identified duplicate card/plot titles and legend-to-percentage label collisions during live browser inspection of `2. Visual Canvas` and isolated all fixes strictly within `app.py` and `ui/`.
+- **Validation Evidence:**
+  - Executed `pytest -v` (all 80 unit and `AppTest` integration tests passed) and verified the updated chart cards and donut layout visually in the browser.
+- **Reflection:**
+  - Moving slice percentages inside donut segments with a right-aligned vertical legend prevents label collisions on grouped high-cardinality distributions (`top 11 + Other`).

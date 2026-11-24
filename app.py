@@ -29,6 +29,20 @@ CUSTOM_CSS = """
         margin: 0.9rem 0;
         border-color: rgba(255, 255, 255, 0.08);
     }
+    /* Hide Dev Chrome while keeping sidebar toggle cleanly styled */
+    [data-testid="stAppDeployButton"] {
+        display: none !important;
+    }
+    [data-testid="stHeader"] {
+        background: transparent !important;
+    }
+    [data-testid="stSidebarCollapsedControl"] button,
+    [data-testid="stExpandSidebarButton"] {
+        border-radius: 8px !important;
+        border: 1px solid rgba(255, 255, 255, 0.1) !important;
+        background-color: rgba(17, 24, 39, 0.85) !important;
+        color: #E5E7EB !important;
+    }
     /* Header Banner */
     .pybi-header {
         display: flex;
