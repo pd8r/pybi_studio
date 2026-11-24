@@ -11,6 +11,7 @@ from core.contracts import FilterSpec
 from core.exceptions import PyBIError
 from core.filter_engine import apply_filters, get_filter_bounds
 from core.persistence import export_dataframe_csv
+from ui.components.icons import section_header
 from ui.state_manager import sync_session_contract
 
 
@@ -158,8 +159,8 @@ def render_filter_sidebar(
         Filtered DataFrame stored in `st.session_state["filtered_df"]`.
     """
     with st.sidebar:
-        st.subheader("🎛️ Dynamic Slicers")
-        if st.button("Reset Filters", width="stretch", icon="🔄"):
+        section_header("sliders", "Dynamic Slicers")
+        if st.button("Reset Filters", width="stretch", icon=":material/restart_alt:"):
             _reset_filter_widgets()
             st.rerun()
 
@@ -209,6 +210,7 @@ def render_filter_sidebar(
                 data=csv_bytes,
                 file_name="filtered_data.csv",
                 mime="text/csv",
+                icon=":material/download:",
                 width="stretch",
             )
         except PyBIError as exc:

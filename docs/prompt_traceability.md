@@ -15,6 +15,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-05` | Phase 5 | Leak-free scikit-learn ML pipeline, chronological splitting, held-out diagnostics, and What-If inference | `core/contracts.py`, `core/ml_pipeline.py`, `tests/test_ml_pipeline.py` |
 | `PROMPT-06` | Phase 6 | 4-Workspace Streamlit UI, session state manager, AppTest end-to-end suite (UC-01–UC-06), and README | `app.py`, `ui/*`, `tests/test_end_to_end.py`, `README.md` |
 | `PROMPT-07` | Phase 7 | Executive Studio UI overhaul: custom theme, segmented nav, split-pane workspaces, and unified Plotly styling | `.streamlit/config.toml`, `app.py`, `ui/*` |
+| `PROMPT-08` | Phase 8 | Replaced all UI emojis with offline Lucide SVG section headers and native Material icons | `ui/components/icons.py`, `app.py`, `ui/*`, `tests/test_end_to_end.py` |
 
 ---
 
@@ -223,3 +224,35 @@ This document records design decisions, architectural constraints, and edge-case
   - Re-ran `pytest -v` (all 80 unit and `AppTest` end-to-end tests passed) and verified all 4 workspaces visually in the browser.
 - **Reflection:**
   - Strict decoupling between `core/` and `ui/` allowed a complete visual and layout overhaul in a single pass with zero regressions in data cleaning, BI filtering, or ML pipelines.
+### PROMPT-08: Monochrome Vector Iconography Overhaul (Lucide + Material)
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Replace 100% of Unicode emojis across `app.py` and `ui/` with offline monochrome Lucide SVGs (`ui/components/icons.py`) and native Streamlit `:material/...:` widget icons while leaving `core/` untouched.
+- **Exact Prompt:**
+  > Read GEMINI.md, app.py, and all files inside ui/. Do NOT modify any files inside core/.
+  >
+  > Task — Phase 8 (Visual Polish Step 1: Replace All Emojis with Lucide & Material Vector Icons):
+  >
+  > Audit app.py and every file in ui/ (ui/workspace_data.py, ui/workspace_canvas.py, ui/workspace_reports.py, ui/workspace_ml.py, ui/components/kpi_cards.py, ui/components/filter_sidebar.py, ui/components/chart_theme.py) and replace 100% of emojis with professional monochrome vector icons:
+  >
+  > 1. Create ui/components/icons.py:
+  > - Define a clean dictionary of lightweight, inline Lucide SVG icons (width="18", height="18", stroke="currentColor", stroke-width="1.8", fill="none") for structural headers and badges: brand_zap / layers (studio logo), database (dataset ingestion & active dataset pill), search_check / scan (profiling & quality audit), sparkles / wand (non-destructive cleaning recipe), table (data preview), sliders (dynamic slicers), activity (executive KPI strip), bar_chart (visual explorer & chart preview), folder_kanban (manage dashboard items), upload / download (import/export), cpu / brain_circuit (ML experiment setup & arena), gauge / target (held-out evaluation), and flask_conical / compass (What-If prediction simulator).
+  > - Provide a helper section_header(icon_name: str, title: str, subtitle: str | None = None) that renders a flex-aligned SVG icon + clean title (with subtle muted icon tint #60A5FA or #9CA3AF) via st.markdown(..., unsafe_allow_html=True) so section titles look like a modern SaaS app instead of raw emoji st.subheader strings.
+  >
+  > 2. Use Native :material/<name>: Icons on All Interactive Streamlit Widgets:
+  > - Replace emojis inside st.button(...), st.download_button(...), st.expander(...), st.tabs(...), st.info(...), and st.warning(...) with Streamlit's native icon=":material/..." parameter or :material/...: markdown syntax:
+  >   - Sample dataset buttons: :material/storefront: (Retail Sales), :material/school: (Student Perf), :material/sensors: (Sensor Stream)
+  >   - Action buttons: :material/add: (Add Step to Recipe), :material/push_pin: (Pin Chart to Dashboard), :material/download: (Download CSV/JSON), :material/restart_alt: (Reset Filters), :material/play_arrow: (Train & Evaluate)
+  >   - Expanders & notices: :material/tune: (Override Column Types), :material/warning: (Data Quality Warnings), :material/info: (Metric Definitions & Limitations), :material/schedule: (Temporal column notice)
+  >
+  > 3. Verify Zero Emojis & Test Integrity:
+  > - Run a search across app.py and ui/ to confirm zero Unicode emojis remain in any UI string.
+  > - If tests/test_end_to_end.py references any button label that previously included an emoji, update those test assertions cleanly.
+  > - Run pytest -v and verify all 80 tests pass.
+- **Generated Output:**
+  - Created `ui/components/icons.py` (`section_header()` helper and inline Lucide SVG icons), updated `app.py` and all workspace/component modules in `ui/`, and updated button label assertions in `tests/test_end_to_end.py`.
+- **Student Intervention & Debugging:**
+  - **Zero-Dependency Verification:** Confirmed zero remaining Unicode emojis across `app.py` and `ui/`, and verified that inline SVGs + native `:material/...:` icons work offline without external CDN links.
+- **Validation Evidence:**
+  - Executed `pytest -v` (all 80 unit and `AppTest` integration tests passed) and verified all 4 workspaces visually in the browser.
+- **Reflection:**
+  - Using inline Lucide SVGs for structural headers alongside native Material icons on interactive widgets creates a unified SaaS visual language with zero runtime network dependencies.

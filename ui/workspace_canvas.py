@@ -16,6 +16,7 @@ from core.exceptions import PyBIError
 from core.viz_engine import build_chart
 from ui.components.chart_theme import style_figure_for_ui
 from ui.components.filter_sidebar import render_filter_sidebar
+from ui.components.icons import section_header
 from ui.components.kpi_cards import render_kpi_cards
 from ui.state_manager import sync_session_contract
 
@@ -57,8 +58,10 @@ def _render_builder_panel(
 ) -> ChartSpec:
     """Render compact left-pane Chart & KPI builders organized under tabs."""
     with st.container(border=True):
-        st.markdown("**Studio Controls**")
-        tab_chart, tab_kpi = st.tabs(["+ Add Chart", "+ Add KPI"])
+        section_header("sliders", "Studio Controls", level="card")
+        tab_chart, tab_kpi = st.tabs(
+            [":material/bar_chart: Add Chart", ":material/monitoring: Add KPI"]
+        )
 
         with tab_chart:
             chart_type = st.selectbox("Chart Type", options=list(CHART_TYPES), key="viz_type")
@@ -103,7 +106,8 @@ def _render_builder_panel(
                 can_pin = False
 
             if st.button(
-                "📌 Pin Chart to Dashboard",
+                "Pin Chart to Dashboard",
+                icon=":material/push_pin:",
                 type="primary",
                 width="stretch",
                 disabled=not can_pin,
@@ -123,7 +127,12 @@ def _render_builder_panel(
             prefix = c_pre.text_input("Prefix", value="", key="kpi_builder_prefix")
             suffix = c_suf.text_input("Suffix", value="", key="kpi_builder_suffix")
 
-            if st.button("➕ Add KPI Card", type="primary", width="stretch"):
+            if st.button(
+                "Add KPI Card",
+                icon=":material/add:",
+                type="primary",
+                width="stretch",
+            ):
                 try:
                     spec = KPISpec(
                         title=kpi_title.strip() or default_kpi_title,
@@ -149,18 +158,18 @@ def _render_live_preview(
 ) -> None:
     """Render live preview card for the currently configured ChartSpec."""
     with st.container(border=True):
-        st.markdown("**📈 Live Chart Preview**")
+        section_header("bar_chart", "Live Chart Preview", level="card")
         try:
             fig, warnings = build_chart(filtered_df, draft_spec, column_types)
             for warn in warnings:
-                st.info(f"ℹ️ {warn}")
+                st.info(warn, icon=":material/info:")
             st.plotly_chart(
                 style_figure_for_ui(fig, height=380),
                 width="stretch",
                 key="viz_live_preview",
             )
         except PyBIError as exc:
-            st.warning(f"Chart compatibility notice: {exc}")
+            st.warning(f"Chart compatibility notice: {exc}", icon=":material/warning:")
 
 
 def _render_pinned_dashboard(
@@ -173,7 +182,10 @@ def _render_pinned_dashboard(
         st.info("Pin charts from the left control pane to assemble your multi-chart dashboard.")
         return
 
-    st.subheader(f"🖼️ Dashboard Grid ({len(charts)} Pinned Chart{'s' if len(charts) != 1 else ''})")
+    section_header(
+        "layout_grid",
+        f"Dashboard Grid ({len(charts)} Pinned Chart{'s' if len(charts) != 1 else ''})",
+    )
     for start in range(0, len(charts), 2):
         pair = charts[start : start + 2]
         cols = st.columns(len(pair))
@@ -182,7 +194,12 @@ def _render_pinned_dashboard(
                 with st.container(border=True):
                     h1, h2 = st.columns([5, 1])
                     h1.markdown(f"**{spec.title}**")
-                    if h2.button("✕", key=f"unpin_{spec.chart_id}", help="Remove chart"):
+                    if h2.button(
+                        "",
+                        icon=":material/close:",
+                        key=f"unpin_{spec.chart_id}",
+                        help="Remove chart",
+                    ):
                         st.session_state["charts"] = [
                             c for c in charts if c.chart_id != spec.chart_id
                         ]
@@ -191,14 +208,14 @@ def _render_pinned_dashboard(
                     try:
                         fig, warnings = build_chart(filtered_df, spec, column_types)
                         for warn in warnings:
-                            st.info(f"ℹ️ {warn}")
+                            st.info(warn, icon=":material/info:")
                         st.plotly_chart(
                             style_figure_for_ui(fig, height=340),
                             width="stretch",
                             key=f"dash_chart_{spec.chart_id}",
                         )
                     except PyBIError as exc:
-                        st.warning(f"Unable to render chart: {exc}")
+                        st.warning(f"Unable to render chart: {exc}", icon=":material/warning:")
 
 
 def render_canvas_workspace() -> None:
@@ -220,7 +237,7 @@ def render_canvas_workspace() -> None:
         draft_spec = _render_builder_panel(filtered_df, columns, column_types)
 
     with right_col:
-        st.subheader("📌 Executive KPI Strip")
+        section_header("activity", "Executive KPI Strip")
         render_kpi_cards(filtered_df, st.session_state.get("kpis", []))
         _render_live_preview(filtered_df, draft_spec, column_types)
         _render_pinned_dashboard(filtered_df, column_types)

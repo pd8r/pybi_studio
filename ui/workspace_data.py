@@ -13,6 +13,7 @@ from core.data_cleaner import compute_cleaning_delta
 from core.data_manager import load_dataset
 from core.exceptions import PyBIError
 from core.persistence import export_dataframe_csv
+from ui.components.icons import section_header
 from ui.components.kpi_cards import render_cleaning_delta_cards
 from ui.state_manager import recompute_pipeline_state, reset_on_new_dataset
 
@@ -34,7 +35,7 @@ LOGICAL_TYPES: tuple[LogicalType, ...] = ("numeric", "categorical", "datetime", 
 
 def _render_ingestion_panel() -> None:
     """Render file upload and one-click sample dataset loaders."""
-    st.subheader("📥 Dataset Ingestion")
+    section_header("database", "Dataset Ingestion")
     col_up, col_samples = st.columns([2, 3])
 
     with col_up:
@@ -59,13 +60,13 @@ def _render_ingestion_panel() -> None:
         st.caption("Or launch instantly with a built-in domain dataset:")
         s1, s2, s3 = st.columns(3)
         samples = [
-            (s1, "🛒 Retail Sales", DATA_DIR / "retail_sales.csv", "retail_sales.csv"),
-            (s2, "🎓 Student Perf", DATA_DIR / "student_performance.xlsx", "student_performance.xlsx"),
-            (s3, "🏭 Sensor Stream", DATA_DIR / "industrial_sensors.csv", "industrial_sensors.csv"),
+            (s1, "Retail Sales", ":material/storefront:", DATA_DIR / "retail_sales.csv", "retail_sales.csv"),
+            (s2, "Student Perf", ":material/school:", DATA_DIR / "student_performance.xlsx", "student_performance.xlsx"),
+            (s3, "Sensor Stream", ":material/sensors:", DATA_DIR / "industrial_sensors.csv", "industrial_sensors.csv"),
         ]
-        for btn_col, label, path, fname in samples:
+        for btn_col, label, icon_name, path, fname in samples:
             with btn_col:
-                if st.button(label, width="stretch", key=f"load_sample_{fname}"):
+                if st.button(label, icon=icon_name, width="stretch", key=f"load_sample_{fname}"):
                     try:
                         df = load_dataset(path, fname)
                         reset_on_new_dataset(df, fname)
@@ -108,7 +109,7 @@ def _render_profile_overview() -> None:
         return
 
     stats = profile["dataset_stats"]
-    st.subheader("🔍 Automated Dataset Profile & Quality Audit")
+    section_header("search_check", "Automated Dataset Profile & Quality Audit")
     m1, m2, m3, m4, m5 = st.columns(5)
     metric_cards = [
         (m1, "Rows", f"{stats['row_count']:,}"),
@@ -124,15 +125,22 @@ def _render_profile_overview() -> None:
 
     warnings = profile.get("warnings", [])
     if warnings:
-        with st.expander(f"⚠️ Data Quality Warnings ({len(warnings)})", expanded=True):
+        with st.expander(
+            f"Data Quality Warnings ({len(warnings)})",
+            expanded=True,
+            icon=":material/warning:",
+        ):
             for warn in warnings:
-                st.warning(warn)
+                st.warning(warn, icon=":material/warning:")
     else:
-        st.success("No automated data-quality warnings detected on the active dataset.")
+        st.success(
+            "No automated data-quality warnings detected on the active dataset.",
+            icon=":material/check_circle:",
+        )
 
     st.dataframe(_build_column_summary_df(profile), width="stretch", hide_index=True)
 
-    with st.expander("🛠️ Override Inferred Column Logical Types"):
+    with st.expander("Override Inferred Column Logical Types", icon=":material/tune:"):
         col_list = list(cleaned_df.columns)
         ov_col = st.selectbox("Column", options=col_list, key="override_col_select")
         current_type = column_types.get(ov_col, "categorical")
@@ -164,7 +172,7 @@ def _render_cleaning_recipe_builder() -> None:
     if raw_df is None or cleaned_df is None:
         return
 
-    st.subheader("🧹 Non-Destructive Cleaning Recipe")
+    section_header("sparkles", "Non-Destructive Cleaning Recipe")
     delta = compute_cleaning_delta(raw_df, cleaned_df)
     left_pane, right_pane = st.columns([1.05, 1.35], gap="large")
 
@@ -193,7 +201,12 @@ def _render_cleaning_recipe_builder() -> None:
                 how_choice = st.selectbox("Mode", options=["any", "all"], key="clean_miss_how")
                 params["how"] = how_choice
 
-            if st.button("➕ Add Step to Recipe", type="primary", width="stretch"):
+            if st.button(
+                "Add Step to Recipe",
+                icon=":material/add:",
+                type="primary",
+                width="stretch",
+            ):
                 try:
                     step = CleaningStep(operation=operation, columns=target_cols, params=params)
                     candidate_steps = [*st.session_state.get("cleaning_steps", []), step]
@@ -244,9 +257,14 @@ def _render_cleaning_recipe_builder() -> None:
                                 summary_parts.append(f"invalid casts → NaN: `{invalids}`")
                         st.markdown(" · ".join(summary_parts))
                         for w in report.get("warnings", []):
-                            st.caption(f"⚠️ {w}")
+                            st.caption(f":material/warning: {w}")
                     with c_del:
-                        if st.button("🗑️", key=f"step_del_{step.step_id}", help="Remove step"):
+                        if st.button(
+                            "",
+                            icon=":material/delete:",
+                            key=f"step_del_{step.step_id}",
+                            help="Remove step",
+                        ):
                             st.session_state["cleaning_steps"] = [s for s in steps if s.step_id != step.step_id]
                             for m in recompute_pipeline_state():
                                 st.warning(m)
@@ -265,14 +283,15 @@ def _render_data_previews() -> None:
     if raw_df is None or cleaned_df is None:
         return
 
-    st.subheader("📋 Data Preview & Export")
+    section_header("table", "Data Preview & Export")
     tab_clean, tab_raw = st.tabs(["Cleaned Dataset", "Original Raw Dataset (Untouched)"])
     with tab_clean:
         st.dataframe(cleaned_df.head(100), width="stretch")
         try:
             csv_bytes = export_dataframe_csv(cleaned_df)
             st.download_button(
-                label="⬇️ Download Cleaned CSV",
+                label="Download Cleaned CSV",
+                icon=":material/download:",
                 data=csv_bytes,
                 file_name=f"cleaned_{st.session_state.get('dataset_name') or 'dataset.csv'}".replace(".xlsx", ".csv"),
                 mime="text/csv",

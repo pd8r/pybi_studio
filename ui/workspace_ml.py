@@ -12,6 +12,7 @@ from core.exceptions import PyBIError
 from core.ml_pipeline import predict_single_instance, train_and_evaluate
 from core.persistence import export_dataframe_csv
 from ui.components.chart_theme import style_figure_for_ui
+from ui.components.icons import section_header
 from ui.state_manager import sync_session_contract
 
 REGRESSION_MODEL_LIST: tuple[str, ...] = ("linear_regression", "ridge", "random_forest")
@@ -42,11 +43,12 @@ def _render_ml_config_form(
     datetime_cols = [c for c, t in column_types.items() if t == "datetime" and c in cleaned_df.columns]
 
     with st.container(border=True):
-        st.markdown("**⚙️ Experiment Setup**")
+        section_header("cpu", "Experiment Setup", level="card")
         if datetime_cols:
             st.info(
-                f"🕒 Temporal column(s): {', '.join(datetime_cols)}. "
-                "Prefer **chronological** split to prevent look-ahead bias."
+                f"Temporal column(s): {', '.join(datetime_cols)}. "
+                "Prefer **chronological** split to prevent look-ahead bias.",
+                icon=":material/schedule:",
             )
 
         task_type: MLTaskType = st.selectbox(
@@ -126,7 +128,8 @@ def _render_ml_config_form(
         )
 
         run_clicked = st.button(
-            "🚀 Train & Evaluate on Held-Out Test Set",
+            "Train & Evaluate on Held-Out Test Set",
+            icon=":material/play_arrow:",
             type="primary",
             width="stretch",
         )
@@ -171,7 +174,11 @@ def _run_arena(
 def _render_arena_table(arena: dict[str, dict[str, Any]], task_type: str) -> None:
     """Display side-by-side Multi-Model Arena leaderboard and allow active selection."""
     with st.container(border=True):
-        st.markdown("**🏆 Multi-Model Arena Leaderboard (Held-Out Test Set)**")
+        section_header(
+            "brain_circuit",
+            "Multi-Model Arena Leaderboard (Held-Out Test Set)",
+            level="card",
+        )
         rows = [{"Model": name, **res["metrics"]} for name, res in arena.items()]
         sort_col = "r2" if task_type == "regression" else "f1"
         board_df = pd.DataFrame(rows).sort_values(by=sort_col, ascending=False).reset_index(drop=True)
@@ -189,13 +196,16 @@ def _render_arena_table(arena: dict[str, dict[str, Any]], task_type: str) -> Non
 
 def _render_evaluation_diagnostics(result: dict[str, Any]) -> None:
     """Render held-out metrics, explanations, side-by-side diagnostic plots, and CSV export."""
-    st.subheader(f"📊 Held-Out Evaluation — `{result['model_name']}`")
-    st.caption(
-        f"Split: `{result['split_strategy']}` · Train rows: `{result['train_size']:,}` · "
-        f"Held-out Test rows: `{result['test_size']:,}`"
+    section_header(
+        "gauge",
+        f"Held-Out Evaluation — {result['model_name']}",
+        subtitle=(
+            f"Split: {result['split_strategy']} · Train rows: {result['train_size']:,} · "
+            f"Held-out Test rows: {result['test_size']:,}"
+        ),
     )
     for warn in result.get("warnings", []):
-        st.warning(f"⚠️ {warn}")
+        st.warning(warn, icon=":material/warning:")
 
     metrics: dict[str, float] = result["metrics"]
     explanations: dict[str, str] = result.get("metric_explanations", {})
@@ -205,7 +215,7 @@ def _render_evaluation_diagnostics(result: dict[str, Any]) -> None:
             with st.container(border=True):
                 st.metric(label=k.upper(), value=f"{val:.4f}", help=explanations.get(k))
 
-    with st.expander("ℹ️ Metric Definitions & Limitations"):
+    with st.expander("Metric Definitions & Limitations", icon=":material/info:"):
         for k, desc in explanations.items():
             st.markdown(f"- **{k.upper()}**: {desc}")
 
@@ -223,11 +233,15 @@ def _render_evaluation_diagnostics(result: dict[str, Any]) -> None:
                     )
 
     preds_df: pd.DataFrame = result["predictions_df"]
-    with st.expander("📋 Held-Out Predictions Table & CSV Export"):
+    with st.expander(
+        "Held-Out Predictions Table & CSV Export",
+        icon=":material/table_view:",
+    ):
         st.dataframe(preds_df.head(100), width="stretch")
         try:
             st.download_button(
-                label="⬇️ Download Predictions CSV",
+                label="Download Predictions CSV",
+                icon=":material/download:",
                 data=export_dataframe_csv(preds_df),
                 file_name=f"predictions_{result['model_name']}.csv",
                 mime="text/csv",
@@ -238,7 +252,7 @@ def _render_evaluation_diagnostics(result: dict[str, Any]) -> None:
 
 def _render_what_if_simulator(result: dict[str, Any]) -> None:
     """Render dynamic What-If Prediction Simulator powered by `feature_metadata`."""
-    st.subheader("🔮 Interactive What-If Prediction Simulator")
+    section_header("flask_conical", "Interactive What-If Prediction Simulator")
     feature_meta: dict[str, dict[str, Any]] = result.get("feature_metadata", {})
     if not feature_meta:
         return

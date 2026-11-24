@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import html
+
 import pandas as pd
 import streamlit as st
 
 from core.exceptions import PyBIError
+from ui.components.icons import get_svg_icon
 from ui.state_manager import WORKSPACES, init_session_state
 from ui.workspace_canvas import render_canvas_workspace
 from ui.workspace_data import render_data_workspace
@@ -45,6 +48,9 @@ CUSTOM_CSS = """
         margin-bottom: 0.75rem;
     }
     .pybi-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
         font-size: 1.35rem;
         font-weight: 700;
         letter-spacing: -0.025em;
@@ -61,6 +67,7 @@ CUSTOM_CSS = """
     .pybi-badge {
         display: inline-flex;
         align-items: center;
+        gap: 0.45rem;
         padding: 0.35rem 0.85rem;
         border-radius: 999px;
         border: 1px solid rgba(56, 189, 248, 0.32);
@@ -168,24 +175,28 @@ def _render_studio_header() -> None:
 
     if dataset_name and cleaned_df is not None:
         active_rows = len(filtered_df) if filtered_df is not None else len(cleaned_df)
+        badge_icon = get_svg_icon("database", size=15, color="#38BDF8")
+        safe_name = html.escape(dataset_name)
         badge_text = (
-            f"📊 {dataset_name} · {active_rows:,} / {len(cleaned_df):,} rows × "
+            f"{safe_name} · {active_rows:,} / {len(cleaned_df):,} rows × "
             f"{cleaned_df.shape[1]} cols"
         )
     else:
-        badge_text = "📂 No active dataset loaded"
+        badge_icon = get_svg_icon("folder_open", size=15, color="#9CA3AF")
+        badge_text = "No active dataset loaded"
 
+    brand_icon = get_svg_icon("brand_zap", size=20, color="#38BDF8")
     st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
     st.markdown(
         f"""
         <div class="pybi-header">
             <div>
-                <div class="pybi-brand">⚡ PyBI <span class="pybi-brand-accent">Studio</span></div>
+                <div class="pybi-brand">{brand_icon}<span>PyBI <span class="pybi-brand-accent">Studio</span></span></div>
                 <div class="pybi-subtitle">
                     Domain-Agnostic Business Intelligence, Portable Reporting &amp; Leak-Free ML Workbench
                 </div>
             </div>
-            <div class="pybi-badge">{badge_text}</div>
+            <div class="pybi-badge">{badge_icon}<span>{badge_text}</span></div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -196,7 +207,7 @@ def main() -> None:
     """Run the PyBI Studio Streamlit application."""
     st.set_page_config(
         page_title="PyBI Studio",
-        page_icon="⚡",
+        page_icon=":material/bolt:",
         layout="wide",
         initial_sidebar_state="expanded",
     )

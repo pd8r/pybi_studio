@@ -25,7 +25,10 @@ def render_kpi_cards(
         columns_per_row: Maximum cards rendered per horizontal row.
     """
     if not kpis:
-        st.info("No KPI cards configured yet. Add a KPI above to build your executive strip.")
+        st.info(
+            "No KPI cards configured yet. Add a KPI from Studio Controls to build your executive strip.",
+            icon=":material/info:",
+        )
         return
 
     cols_count = max(1, min(columns_per_row, len(kpis)))
@@ -45,7 +48,7 @@ def render_kpi_cards(
                         )
                         st.caption(f"{spec.aggregation.upper()} · `{spec.column}`")
                         if result.get("warning"):
-                            st.caption(f"⚠️ {result['warning']}")
+                            st.caption(f":material/warning: {result['warning']}")
                 except PyBIError as exc:
                     with st.container(border=True):
                         st.error(f"KPI '{spec.title}': {exc}")
