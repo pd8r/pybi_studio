@@ -49,6 +49,7 @@ def init_session_state() -> None:
         "filters": [],
         "kpis": [],
         "charts": [],
+        "auto_narrative": [],
         "ml_config": None,
         "ml_result": None,
         "ml_arena_results": None,
@@ -114,6 +115,7 @@ def reset_on_new_dataset(raw_df: pd.DataFrame, dataset_name: str) -> None:
     st.session_state["filters"] = []
     st.session_state["kpis"] = []
     st.session_state["charts"] = []
+    st.session_state["auto_narrative"] = []
     st.session_state["ml_config"] = None
     st.session_state["ml_result"] = None
     st.session_state["ml_arena_results"] = None

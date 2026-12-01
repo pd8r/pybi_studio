@@ -17,6 +17,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-07` | Phase 7 | Executive Studio UI overhaul: custom theme, segmented nav, split-pane workspaces, and unified Plotly styling | `.streamlit/config.toml`, `app.py`, `ui/*` |
 | `PROMPT-08` | Phase 8 | Replaced all UI emojis with offline Lucide SVG section headers and native Material icons | `ui/components/icons.py`, `app.py`, `ui/*`, `tests/test_end_to_end.py` |
 | `PROMPT-09` | Phase 9 | UI chart & chrome polish: donut slice label layout, deduplicated pinned card titles, and dev chrome removal | `app.py`, `ui/workspace_canvas.py`, `ui/components/chart_theme.py` |
+| `PROMPT-10` | Phase 10 | One-Click Auto-Dashboard, Smart Narrative engine, and self-contained interactive HTML executive report export | `core/auto_bi.py`, `core/html_exporter.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/workspace_reports.py`, `tests/test_auto_bi_and_html.py` |
 
 ---
 
@@ -275,3 +276,46 @@ This document records design decisions, architectural constraints, and edge-case
   - Executed `pytest -v` (all 80 unit and `AppTest` integration tests passed) and verified the updated chart cards and donut layout visually in the browser.
 - **Reflection:**
   - Moving slice percentages inside donut segments with a right-aligned vertical legend prevents label collisions on grouped high-cardinality distributions (`top 11 + Other`).
+### PROMPT-10: One-Click Auto-Dashboard, Smart Narrative & Interactive HTML Report Export
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Build a pure-Python Auto-BI & Smart Narrative engine (`core/auto_bi.py`) and a self-contained offline dark-mode HTML report exporter (`core/html_exporter.py`), wired into `2. Visual Canvas` and `3. Report Builder`.
+- **Exact Prompt:**
+  > Read GEMINI.md, core/contracts.py, core/viz_engine.py, core/persistence.py, ui/workspace_canvas.py, ui/workspace_reports.py, and ui/components/icons.py before writing code. Strictly obey all rules in GEMINI.md (zero streamlit imports inside core/, zero inplace=True, zero hardcoded domain column names, and zero Unicode emojis in ui/—use Lucide SVGs and :material/...: icons only).
+  > Task — Phase 10 (One-Click Auto-Dashboard, Smart Narrative & Interactive HTML Report Export):
+  > 1. Create core/auto_bi.py (Pure Python, Zero Streamlit Imports):
+  >   - generate_auto_dashboard(df: pd.DataFrame, column_types: dict[str, str]) -> dict:
+  >     - Dynamically inspects any dataset's logical types, variance, cardinality, missingness, and numeric correlations (strictly excluding high-cardinality ID-like columns where nunique / len(df) > 0.85 from categorical grouping).
+  >     - Generates up to 3 high-value KPISpec objects (e.g., total row count, primary numeric measure sum or mean, secondary numeric measure mean or max).
+  >     - Generates up to 4 complementary, guaranteed-valid ChartSpec objects tailored to the dataset's structure (prioritizing: 1. a line time-series trend if a datetime + numeric pair exists; 2. a bar breakdown of the highest-variance numeric column by the cleanest low-cardinality categorical column; 3. a scatter plot of the strongest correlated numeric pair with |r| >= 0.25; 4. a histogram or box distribution of the primary numeric column, or a heatmap if >= 3 numeric columns exist).
+  >     - Validates every generated ChartSpec against build_chart(...) before returning so 100% of auto-generated charts are guaranteed to render without errors.
+  >   - generate_smart_narrative(df: pd.DataFrame, column_types: dict[str, str]) -> list[str]:
+  >     - Computes deterministic, domain-agnostic executive insights (3 to 5 concise bullet strings): dataset scale & completeness, dominant category share on the primary numeric measure (e.g., "'Office' accounts for 31.4% of total_revenue"), strongest positive/negative Pearson correlation pair (with exact r value), and notable numeric skew or outlier spread.
+  >     - Handles small, sparse, or all-categorical datasets gracefully without crashing.
+  > 2. Create core/html_exporter.py (Pure Python, Zero Streamlit Imports):
+  >   - build_interactive_html_report(report_title: str, author_notes: str, dataset_name: str, filtered_df: pd.DataFrame, column_types: dict[str, str], kpis: list[KPISpec], charts: list[ChartSpec], narrative: list[str], cleaning_delta: dict | None = None, ml_summary: dict | None = None) -> bytes:
+  >     - Compiles a single, self-contained, dark-mode HTML executive report (#090D16 background, #111827 cards, #3B82F6 accents, clean Inter/sans-serif typography) containing:
+  >       - Report header (title, author/notes, dataset name, active row/column count, UTC timestamp).
+  >       - Smart Narrative executive takeaways card.
+  >       - KPI metric strip (computed via compute_kpi(...)).
+  >       - Optional Before/After Cleaning Delta summary (if cleaning steps were applied).
+  >       - All pinned Plotly charts embedded as interactive HTML (fig.to_html(full_html=False, include_plotlyjs=...), including Plotly.js once in the document so charts remain 100% zoomable and hoverable offline in any browser).
+  >       - Optional ML Model Summary / Leaderboard table (if an ML experiment has been run in the session).
+  >     - Safely HTML-escapes all user-supplied text (report_title, author_notes, dataset_name, column names) and returns UTF-8 encoded bytes.
+  > 3. Wire into the UI (ui/workspace_canvas.py & ui/workspace_reports.py):
+  >   - In ui/workspace_canvas.py: Add a prominent "Auto-Generate Dashboard" primary button (icon=":material/auto_awesome:") at the top of the workspace (or Studio Controls) that runs generate_auto_dashboard(...), populates st.session_state KPIs and pinned charts, and renders a sleek Smart Narrative card (using section_header("sparkles", "Executive Narrative")) above the Dashboard Grid.
+  >   - In ui/workspace_reports.py: Add a "Download Interactive HTML Report (.html)" button (icon=":material/html:" or :material/article:) alongside the existing .json and .csv download buttons so users can export the full interactive dark-mode executive report in one click.
+  > 4. Unit Tests & Verification:
+  >   - Create tests/test_auto_bi_and_html.py testing generate_auto_dashboard, generate_smart_narrative, and build_interactive_html_report across all 3 domain datasets (data/retail_sales.csv, data/student_performance.xlsx, data/industrial_sensors.csv) plus edge cases (all-categorical DataFrame, 0-row filtered DataFrame, XSS/HTML escaping in report titles).
+  >   - Run pytest -v to confirm all existing 80 tests + all new Phase 10 tests pass, verify zero Unicode emojis in ui/ and app.py, and summarize the results for PROMPT-10
+- **Generated Output:**
+  - Created `core/auto_bi.py` (`generate_auto_dashboard`, `generate_smart_narrative`) and `core/html_exporter.py` (`build_interactive_html_report`), wired the Auto-Generate Dashboard button, Executive Narrative card, and HTML download button into `ui/state_manager.py`, `ui/workspace_canvas.py`, and `ui/workspace_reports.py`, and added 8 tests in `tests/test_auto_bi_and_html.py`.
+- **Student Intervention & Debugging:**
+  - **Safeguards & Test Fixes:** Filtered high-cardinality ID columns (`nunique / len(df) > 0.85`) and sequential integer IDs so auto-generated charts never group by identifiers; pre-validated every generated `KPISpec` and `ChartSpec` through `compute_kpi`/`build_chart`; embedded Plotly.js once (`include_plotlyjs=True` on first chart, `False` thereafter) for compact offline interactivity; enforced `html.escape(..., quote=True)` against XSS payloads; and resolved an initial HTML exporter test assertion failure during `pytest`.
+  - **Visual & HTML Export Audit:** Inspected the exported `.html` report in a browser and caught three rendering issues: solid-black Plotly traces on dark cards, horizontal chart overflow with clipped heatmap labels, and an inconsistent primary-blue `.html` download button. Directed a targeted fix in `core/html_exporter.py` (`plotly_dark` template, bright `colorway`, `automargin=True`, responsive sizing, and `min-width: 0; overflow: hidden;`) and switched the download button in `ui/workspace_reports.py` to `type="secondary"`.
+- **Validation Evidence:**
+  - Executed `pytest -v` — **88 passed in 7.18s** across all 3 domain datasets (`retail_sales.csv`, `student_performance.xlsx`, `industrial_sensors.csv`) plus all-categorical, sparse, 0-row, and XSS edge cases; confirmed 0 Unicode emojis in `ui/` and `app.py` and 0 `inplace=True` occurrences.
+- **Reflection:**
+  - Combining heuristic chart/KPI synthesis with single-file interactive HTML export lets non-programmers go from raw CSV upload to a shareable, offline executive brief in two clicks.
+
+
+

@@ -7,8 +7,11 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from core.auto_bi import generate_smart_narrative
 from core.contracts import ChartSpec, KPISpec, ReportConfig
+from core.data_cleaner import compute_cleaning_delta
 from core.exceptions import PyBIError
+from core.html_exporter import build_interactive_html_report
 from core.persistence import (
     deserialize_report_config,
     export_dataframe_csv,
@@ -96,49 +99,106 @@ def _render_chart_manager() -> None:
             st.rerun()
 
 
+def _collect_ml_summary() -> dict[str, Any] | None:
+    """Build a serializable ML summary dict from session state if a model has been trained."""
+    ml_result: dict[str, Any] | None = st.session_state.get("ml_result")
+    if ml_result is None:
+        return None
+    summary: dict[str, Any] = {
+        "model_name": ml_result.get("model_name"),
+        "task_type": ml_result.get("task_type"),
+        "split_strategy": ml_result.get("split_strategy"),
+        "train_size": ml_result.get("train_size", 0),
+        "test_size": ml_result.get("test_size", 0),
+        "metrics": dict(ml_result.get("metrics") or {}),
+    }
+    arena: dict[str, dict[str, Any]] | None = st.session_state.get("ml_arena_results")
+    if arena:
+        summary["leaderboard"] = [
+            {"Model": name, **res["metrics"]} for name, res in arena.items()
+        ]
+    return summary
+
+
 def _render_export_section(
     cleaned_df: pd.DataFrame,
     filtered_df: pd.DataFrame,
     column_types: dict[str, str],
 ) -> None:
-    """Render portable JSON ReportConfig export and filtered CSV download."""
-    section_header("upload", "Export Portable JSON Report & Filtered Data")
+    """Render portable JSON ReportConfig, interactive HTML report, and filtered CSV exports."""
+    section_header("upload", "Export Executive Report (HTML / JSON) & Filtered Data")
     c_name, c_author = st.columns(2)
     report_name = c_name.text_input("Report Title", value="PyBI Executive Report", key="rep_name_in")
     author = c_author.text_input("Author / Notes", value="PyBI Studio User", key="rep_author_in")
 
+    cleaned_title = report_name.strip() or "PyBI Executive Report"
+    dataset_name = st.session_state.get("dataset_name") or "dataset"
+    active_kpis = list(st.session_state.get("kpis", []))
+    active_charts = list(st.session_state.get("charts", []))
+    active_steps = list(st.session_state.get("cleaning_steps", []))
+
     report = ReportConfig(
-        report_name=report_name.strip() or "PyBI Executive Report",
-        dataset_name=st.session_state.get("dataset_name"),
+        report_name=cleaned_title,
+        dataset_name=dataset_name,
         metadata={"notes": author},
         expected_columns=dict(column_types),  # type: ignore[arg-type]
-        cleaning_steps=list(st.session_state.get("cleaning_steps", [])),
+        cleaning_steps=active_steps,
         filters=list(st.session_state.get("filters", [])),
-        kpis=list(st.session_state.get("kpis", [])),
-        charts=list(st.session_state.get("charts", [])),
+        kpis=active_kpis,
+        charts=active_charts,
         ml_config=st.session_state.get("ml_config"),
     )
 
     try:
+        export_target = filtered_df if filtered_df is not None else cleaned_df
         json_str = serialize_report_config(report)
-        c_dl1, c_dl2 = st.columns(2)
+        narrative = generate_smart_narrative(export_target, column_types)
+        raw_df: pd.DataFrame | None = st.session_state.get("raw_df")
+        cleaning_delta = (
+            compute_cleaning_delta(raw_df, cleaned_df)
+            if active_steps and raw_df is not None
+            else None
+        )
+        html_bytes = build_interactive_html_report(
+            report_title=cleaned_title,
+            author_notes=author,
+            dataset_name=dataset_name,
+            filtered_df=export_target,
+            column_types=column_types,
+            kpis=active_kpis,
+            charts=active_charts,
+            narrative=narrative,
+            cleaning_delta=cleaning_delta,
+            ml_summary=_collect_ml_summary(),
+        )
+
+        c_dl1, c_dl2, c_dl3 = st.columns(3)
         c_dl1.download_button(
+            label="Download Interactive HTML Report (.html)",
+            icon=":material/article:",
+            data=html_bytes,
+            file_name="pybi_executive_report.html",
+            mime="text/html",
+            width="stretch",
+            type="secondary",
+        )
+        c_dl2.download_button(
             label="Download Portable Report (.json)",
             icon=":material/download:",
             data=json_str.encode("utf-8"),
             file_name="pybi_report_config.json",
             mime="application/json",
             width="stretch",
-            type="primary",
+            type="secondary",
         )
-        export_target = filtered_df if filtered_df is not None else cleaned_df
-        c_dl2.download_button(
+        c_dl3.download_button(
             label="Download Filtered Dataset (.csv)",
             icon=":material/download:",
             data=export_dataframe_csv(export_target),
             file_name="filtered_report_data.csv",
             mime="text/csv",
             width="stretch",
+            type="secondary",
         )
         with st.expander(
             "Preview Serialized JSON (Zero Embedded Row Data)",

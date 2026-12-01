@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+from core.auto_bi import generate_auto_dashboard, generate_smart_narrative
 from core.contracts import (
     AggregationType,
     ChartSpec,
@@ -172,6 +173,22 @@ def _render_live_preview(
             st.warning(f"Chart compatibility notice: {exc}", icon=":material/warning:")
 
 
+def _render_smart_narrative_card(
+    filtered_df: pd.DataFrame,
+    column_types: dict[str, str],
+) -> None:
+    """Render deterministic executive narrative takeaways above the dashboard grid."""
+    try:
+        bullets = generate_smart_narrative(filtered_df, column_types)
+    except PyBIError as exc:
+        st.warning(f"Narrative unavailable: {exc}", icon=":material/warning:")
+        return
+
+    with st.container(border=True):
+        section_header("sparkles", "Executive Narrative", level="card")
+        st.markdown("\n".join(f"- {bullet}" for bullet in bullets))
+
+
 def _render_pinned_dashboard(
     filtered_df: pd.DataFrame,
     column_types: dict[str, str],
@@ -228,7 +245,36 @@ def render_canvas_workspace() -> None:
 
     filtered_df = render_filter_sidebar(cleaned_df, column_types)
     if filtered_df.empty:
-        st.warning("0 records match current filters. Try widening or resetting your slicers in the sidebar.")
+        st.warning(
+            "0 records match current filters. Try widening or resetting your slicers in the sidebar.",
+            icon=":material/warning:",
+        )
+
+    bar_left, bar_right = st.columns([3, 1.2], vertical_alignment="center")
+    with bar_left:
+        section_header(
+            "bar_chart",
+            "Visual Explorer & Interactive Dashboard",
+            subtitle="Slice records dynamically, customize visuals, or auto-generate an executive view in one click.",
+        )
+    with bar_right:
+        if st.button(
+            "Auto-Generate Dashboard",
+            icon=":material/auto_awesome:",
+            type="primary",
+            width="stretch",
+            key="auto_generate_dashboard_btn",
+            disabled=filtered_df.empty,
+        ):
+            try:
+                auto_bundle = generate_auto_dashboard(filtered_df, column_types)
+                st.session_state["kpis"] = auto_bundle["kpis"]
+                st.session_state["charts"] = auto_bundle["charts"]
+                st.session_state["auto_narrative"] = auto_bundle["narrative"]
+                sync_session_contract()
+                st.rerun()
+            except PyBIError as exc:
+                st.error(f"Auto-dashboard failed: {exc}", icon=":material/warning:")
 
     columns = list(cleaned_df.columns)
     left_col, right_col = st.columns([1, 2.2], gap="large")
@@ -240,4 +286,5 @@ def render_canvas_workspace() -> None:
         section_header("activity", "Executive KPI Strip")
         render_kpi_cards(filtered_df, st.session_state.get("kpis", []))
         _render_live_preview(filtered_df, draft_spec, column_types)
+        _render_smart_narrative_card(filtered_df, column_types)
         _render_pinned_dashboard(filtered_df, column_types)
