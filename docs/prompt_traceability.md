@@ -18,6 +18,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-08` | Phase 8 | Replaced all UI emojis with offline Lucide SVG section headers and native Material icons | `ui/components/icons.py`, `app.py`, `ui/*`, `tests/test_end_to_end.py` |
 | `PROMPT-09` | Phase 9 | UI chart & chrome polish: donut slice label layout, deduplicated pinned card titles, and dev chrome removal | `app.py`, `ui/workspace_canvas.py`, `ui/components/chart_theme.py` |
 | `PROMPT-10` | Phase 10 | One-Click Auto-Dashboard, Smart Narrative engine, and self-contained interactive HTML executive report export | `core/auto_bi.py`, `core/html_exporter.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/workspace_reports.py`, `tests/test_auto_bi_and_html.py` |
+| `PROMPT-11` | Phase 11 | Live Real-Time Streaming Dashboard Mode & Z-Score Anomaly Radar (`@st.fragment`) | `core/stream_engine.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/components/icons.py`, `tests/test_stream_engine.py` |
 
 ---
 
@@ -316,6 +317,45 @@ This document records design decisions, architectural constraints, and edge-case
   - Executed `pytest -v` — **88 passed in 7.18s** across all 3 domain datasets (`retail_sales.csv`, `student_performance.xlsx`, `industrial_sensors.csv`) plus all-categorical, sparse, 0-row, and XSS edge cases; confirmed 0 Unicode emojis in `ui/` and `app.py` and 0 `inplace=True` occurrences.
 - **Reflection:**
   - Combining heuristic chart/KPI synthesis with single-file interactive HTML export lets non-programmers go from raw CSV upload to a shareable, offline executive brief in two clicks.
+### PROMPT-11: Live Real-Time Streaming Dashboard Mode & Anomaly Radar
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Build a pure-Python sliding-window telemetry and Z-score anomaly detection engine (`core/stream_engine.py`) wired into a real-time `@st.fragment(run_every=1.0)` viewport in `2. Visual Canvas`.
+- **Exact Prompt:**
+  > Read GEMINI.md, core/contracts.py, ui/state_manager.py, ui/workspace_canvas.py, ui/components/chart_theme.py, and ui/components/icons.py before writing code. Strictly obey all rules in GEMINI.md (zero streamlit imports inside core/, zero inplace=True, zero hardcoded column names, and zero Unicode emojis in ui/—use Lucide SVGs and :material/...: icons only).
+  > Task — Phase 11 (Live Real-Time Streaming Dashboard Mode & Anomaly Radar):
+  > 1. Create core/stream_engine.py (Pure Python, Zero Streamlit Imports):
+  >   - prepare_stream_frame(df: pd.DataFrame, column_types: dict[str, str], time_col: str | None = None) -> pd.DataFrame:
+  >     - Returns a clean copy of df sorted chronologically by time_col (or the first detected datetime column if time_col is None). If no datetime column exists, preserves row order and adds a non-destructive sequential index for x-axis plotting.
+  >   - slice_stream_window(stream_df: pd.DataFrame, cursor: int, window_size: int) -> pd.DataFrame:
+  >     - Returns the active sliding window stream_df.iloc[max(0, cursor - window_size):cursor].copy() safely bounded to [0, len(stream_df)].
+  >   - detect_stream_anomalies(window_df: pd.DataFrame, metric_col: str, z_threshold: float = 2.5) -> dict:
+  >     - Computes rolling/window statistics (mean, std, latest_value, latest_zscore) on metric_col (handling NaN, < 5 valid rows, or std == 0 gracefully without division-by-zero).
+  >     - Identifies rows where |z| >= z_threshold and returns {"anomaly_count": int, "latest_is_anomaly": bool, "latest_value": float | None, "latest_zscore": float | None, "window_mean": float | None, "window_std": float | None, "upper_bound": float | None, "lower_bound": float | None, "anomaly_positions": list[int], "anomaly_rows": pd.DataFrame}.
+  >   - build_live_stream_figure(window_df: pd.DataFrame, x_col: str | None, metric_col: str, anomaly_result: dict) -> go.Figure:
+  >     - Builds an interactive Plotly figure showing the live scrolling metric line, subtle dashed upper_bound / lower_bound threshold lines, and bright amber/red markers (#EF4444) highlighting detected anomaly spikes.
+  > 2. Wire Live Streaming into ui/state_manager.py & ui/workspace_canvas.py:
+  >   - In ui/state_manager.py: Initialize stream state keys (stream_enabled, stream_running, stream_cursor, stream_window_size, stream_batch_size, stream_z_threshold) and reset them cleanly inside reset_on_new_dataset(...).
+  >   - In ui/workspace_canvas.py:
+  >     - Add a clean "Live Stream Mode" toggle (st.toggle("Live Stream Mode", ...) or tab) in 2. Visual Canvas so users can switch between the standard Dashboard Grid and the Live Telemetry Stream at any time.
+  >     - When enabled, render a compact stream control bar: Metric selector (any numeric column), Time/X-Axis selector (auto-picking the first datetime column if available), Window Size slider (default 40), Rows/Tick slider (default 3), Z-Score Threshold slider (default 2.5), and Start / Pause / Reset buttons (:material/play_arrow:, :material/pause:, :material/restart_alt:).
+  >     - Wrap the live telemetry viewport in @st.fragment(run_every=1.0) when stream_running is True (and a regular @st.fragment when paused) so only the live stream section ticks every second without rerunning the whole page.
+  >     - Inside the live viewport, render:
+  >       - 4 live ticking bordered KPI cards: Latest Value, Window Mean, Stream Progress (cursor / total), and Detected Anomalies.
+  >       - A live Anomaly Alert banner (st.warning(..., icon=":material/warning:")) whenever latest_is_anomaly is True (or a clean status pill when nominal).
+  >       - The scrolling Plotly chart styled via style_figure_for_ui(fig, show_title=False) inside a bordered card, plus a compact expandable Recent Anomaly Log table.
+  >       - Automatically pause when stream_cursor >= len(stream_df) with a completion notice.
+  > 3. Unit Tests & Verification:
+  >   - Create tests/test_stream_engine.py testing prepare_stream_frame, slice_stream_window, detect_stream_anomalies (including synthetic spike detection, constant-column std == 0, < 5 rows, and real runs on data/industrial_sensors.csv and data/retail_sales.csv), and build_live_stream_figure.
+  >   - Run pytest -v to confirm all 88 existing tests + all new Phase 11 tests pass.
+  >   - Verify zero Unicode emojis in app.py and ui/, zero streamlit imports in core/, and zero inplace=True occurrences. Summarize the results for PROMPT-11.
+- **Generated Output:**
+  - Created `core/stream_engine.py` (`prepare_stream_frame`, `slice_stream_window`, `detect_stream_anomalies`, `build_live_stream_figure`), wired `@st.fragment(run_every=1.0)` live playback controls and KPI/alert cards into `ui/workspace_canvas.py` and `ui/state_manager.py`, and added 7 unit and `AppTest` integration tests in `tests/test_stream_engine.py`.
+- **Student Intervention & Debugging:**
+  - **Safeguards Verified:** Verified automatic fallback to non-destructive `_stream_seq` indexing on non-temporal datasets, zero-division protection on constant windows (`std == 0`) or warm-up slices (`< 5` rows), automatic pause at end-of-stream, and full stream state resets on dataset switch.
+- **Validation Evidence:**
+  - Executed `pytest -v` — **95 passed in 8.98s** across all phases; verified live streaming and anomaly spike detection visually on `data/industrial_sensors.csv`.
+- **Reflection:**
+  - Isolating live telemetry updates inside `@st.fragment(run_every=1.0)` refreshes only the streaming viewport every second without rerunning the entire application or mutating underlying DataFrames.
 
 
 

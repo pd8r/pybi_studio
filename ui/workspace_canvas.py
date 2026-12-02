@@ -14,10 +14,16 @@ from core.contracts import (
     KPISpec,
 )
 from core.exceptions import PyBIError
+from core.stream_engine import (
+    build_live_stream_figure,
+    detect_stream_anomalies,
+    prepare_stream_frame,
+    slice_stream_window,
+)
 from core.viz_engine import build_chart
 from ui.components.chart_theme import style_figure_for_ui
 from ui.components.filter_sidebar import render_filter_sidebar
-from ui.components.icons import section_header
+from ui.components.icons import get_svg_icon, section_header
 from ui.components.kpi_cards import render_kpi_cards
 from ui.state_manager import sync_session_contract
 
@@ -235,8 +241,274 @@ def _render_pinned_dashboard(
                         st.warning(f"Unable to render chart: {exc}", icon=":material/warning:")
 
 
+def _render_stream_viewport_body(
+    stream_df: pd.DataFrame,
+    x_col: str | None,
+    metric_col: str,
+    window_size: int,
+    batch_size: int,
+    z_threshold: float,
+) -> None:
+    """Render ticking telemetry KPIs, anomaly banner, scrolling chart, and anomaly log."""
+    total_rows = len(stream_df)
+    cursor = int(st.session_state.get("stream_cursor", 0))
+    if cursor <= 0 or cursor > total_rows:
+        cursor = min(window_size, total_rows)
+        st.session_state["stream_cursor"] = cursor
+
+    reached_end = False
+    if st.session_state.get("stream_running", False):
+        cursor = min(total_rows, cursor + batch_size)
+        st.session_state["stream_cursor"] = cursor
+        if cursor >= total_rows:
+            st.session_state["stream_running"] = False
+            reached_end = True
+
+    window_df = slice_stream_window(stream_df, cursor, window_size)
+    anom = detect_stream_anomalies(window_df, metric_col, z_threshold=z_threshold)
+
+    k1, k2, k3, k4 = st.columns(4)
+    latest_val = anom["latest_value"]
+    latest_z = anom["latest_zscore"]
+    win_mean = anom["window_mean"]
+    win_std = anom["window_std"]
+    progress_pct = (cursor / total_rows * 100.0) if total_rows > 0 else 0.0
+
+    with k1:
+        with st.container(border=True):
+            st.metric(
+                label="Latest Value",
+                value=f"{latest_val:,.2f}" if latest_val is not None else "N/A",
+                delta=f"z = {latest_z:+.2f}" if latest_z is not None else "warming up",
+                delta_color="inverse" if anom["latest_is_anomaly"] else "off",
+            )
+    with k2:
+        with st.container(border=True):
+            st.metric(
+                label="Window Mean",
+                value=f"{win_mean:,.2f}" if win_mean is not None else "N/A",
+                delta=f"std {win_std:,.2f}" if win_std is not None else "n/a",
+                delta_color="off",
+            )
+    with k3:
+        with st.container(border=True):
+            st.metric(
+                label="Stream Progress",
+                value=f"{cursor:,} / {total_rows:,}",
+                delta=f"{progress_pct:.0f}%",
+                delta_color="off",
+            )
+    with k4:
+        with st.container(border=True):
+            st.metric(
+                label="Detected Anomalies",
+                value=f"{anom['anomaly_count']:,}",
+                delta="Spike Alert" if anom["latest_is_anomaly"] else "Nominal",
+                delta_color="inverse" if anom["latest_is_anomaly"] else "off",
+            )
+
+    if anom["latest_is_anomaly"]:
+        st.warning(
+            f"Anomaly spike detected on latest observation: `{metric_col}` = "
+            f"{latest_val:,.2f} (z = {latest_z:+.2f}, threshold +/-{z_threshold:.1f}).",
+            icon=":material/warning:",
+        )
+    else:
+        status_icon = get_svg_icon("activity", size=14, color="#34D399")
+        st.markdown(
+            f"""
+            <div style="display:inline-flex;align-items:center;gap:0.45rem;
+                        padding:0.35rem 0.85rem;border-radius:999px;margin:0.25rem 0 0.65rem;
+                        border:1px solid rgba(16,185,129,0.35);
+                        background:rgba(16,185,129,0.12);color:#A7F3D0;
+                        font-size:0.82rem;font-weight:600;">
+                {status_icon}
+                <span>Telemetry Nominal &middot; Latest value within +/-{z_threshold:.1f} sigma bounds</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    if reached_end or (cursor >= total_rows and not st.session_state.get("stream_running", False)):
+        st.info(
+            "Stream playback reached the end of the active dataset. Click Reset to replay.",
+            icon=":material/check_circle:",
+        )
+
+    with st.container(border=True):
+        section_header(
+            "radio",
+            f"Live Telemetry Radar — {metric_col}",
+            subtitle=f"Trailing {len(window_df)} rows · Z-Score threshold +/-{z_threshold:.1f}",
+            level="card",
+        )
+        fig = build_live_stream_figure(window_df, x_col, metric_col, anom)
+        st.plotly_chart(
+            style_figure_for_ui(fig, height=400, show_title=False),
+            width="stretch",
+            key="live_stream_chart",
+        )
+
+    with st.expander(
+        f"Recent Anomaly Log ({anom['anomaly_count']} in active window)",
+        icon=":material/warning:",
+    ):
+        anom_rows: pd.DataFrame = anom["anomaly_rows"]
+        if anom_rows.empty:
+            st.caption("No anomalies detected inside the active sliding window.")
+        else:
+            st.dataframe(anom_rows, width="stretch", hide_index=True)
+
+
+@st.fragment(run_every=1.0)
+def _render_live_ticking_viewport(
+    stream_df: pd.DataFrame,
+    x_col: str | None,
+    metric_col: str,
+    window_size: int,
+    batch_size: int,
+    z_threshold: float,
+) -> None:
+    """Auto-ticking fragment refreshing the live stream every 1.0 second while running."""
+    _render_stream_viewport_body(
+        stream_df, x_col, metric_col, window_size, batch_size, z_threshold
+    )
+
+
+@st.fragment
+def _render_paused_viewport(
+    stream_df: pd.DataFrame,
+    x_col: str | None,
+    metric_col: str,
+    window_size: int,
+    batch_size: int,
+    z_threshold: float,
+) -> None:
+    """Paused fragment rendering the current stream window without background ticks."""
+    _render_stream_viewport_body(
+        stream_df, x_col, metric_col, window_size, batch_size, z_threshold
+    )
+
+
+def _render_live_stream_mode(
+    filtered_df: pd.DataFrame,
+    column_types: dict[str, str],
+) -> None:
+    """Render Live Stream Mode control bar and anomaly radar viewport."""
+    if filtered_df.empty:
+        st.warning(
+            "Cannot start Live Stream Mode with 0 matching records. Adjust or reset filters.",
+            icon=":material/warning:",
+        )
+        return
+
+    numeric_cols = [str(c) for c in filtered_df.columns if column_types.get(str(c)) == "numeric"]
+    if not numeric_cols:
+        st.warning(
+            "Live Stream Mode requires at least one numeric column for anomaly detection.",
+            icon=":material/warning:",
+        )
+        return
+
+    datetime_cols = [str(c) for c in filtered_df.columns if column_types.get(str(c)) == "datetime"]
+    x_options = [*datetime_cols, "(Sequential Index)"]
+
+    with st.container(border=True):
+        section_header("sliders", "Live Telemetry Stream Controls", level="card")
+        c1, c2, c3, c4, c5 = st.columns([1.4, 1.4, 1.1, 1.0, 1.1])
+        metric_col = c1.selectbox("Metric", options=numeric_cols, key="stream_widget_metric")
+        x_choice = c2.selectbox("Time / X-Axis", options=x_options, key="stream_widget_x")
+        selected_x = None if x_choice == "(Sequential Index)" else x_choice
+
+        max_win = max(10, min(200, len(filtered_df)))
+        default_win = min(int(st.session_state.get("stream_window_size", 40)), max_win)
+        window_size = int(
+            c3.slider(
+                "Window Size",
+                min_value=5,
+                max_value=max_win,
+                value=max(5, default_win),
+                key="stream_widget_win",
+            )
+        )
+        batch_size = int(
+            c4.slider(
+                "Rows / Tick",
+                min_value=1,
+                max_value=20,
+                value=int(st.session_state.get("stream_batch_size", 3)),
+                key="stream_widget_batch",
+            )
+        )
+        z_threshold = float(
+            c5.slider(
+                "Z-Score Threshold",
+                min_value=1.5,
+                max_value=4.0,
+                value=float(st.session_state.get("stream_z_threshold", 2.5)),
+                step=0.1,
+                key="stream_widget_z",
+            )
+        )
+        st.session_state["stream_window_size"] = window_size
+        st.session_state["stream_batch_size"] = batch_size
+        st.session_state["stream_z_threshold"] = z_threshold
+
+        try:
+            stream_df = prepare_stream_frame(filtered_df, column_types, time_col=selected_x)
+        except PyBIError as exc:
+            st.error(f"Stream preparation error: {exc}", icon=":material/warning:")
+            return
+
+        b1, b2, b3, _ = st.columns([1, 1, 1, 3])
+        is_running = bool(st.session_state.get("stream_running", False))
+        if b1.button(
+            "Start",
+            icon=":material/play_arrow:",
+            type="primary",
+            width="stretch",
+            disabled=is_running,
+            key="stream_btn_start",
+        ):
+            cur = int(st.session_state.get("stream_cursor", 0))
+            if cur >= len(stream_df) or cur <= 0:
+                st.session_state["stream_cursor"] = min(max(10, batch_size), len(stream_df))
+            st.session_state["stream_running"] = True
+            st.rerun()
+        if b2.button(
+            "Pause",
+            icon=":material/pause:",
+            width="stretch",
+            disabled=not is_running,
+            key="stream_btn_pause",
+        ):
+            st.session_state["stream_running"] = False
+            st.rerun()
+        if b3.button(
+            "Reset",
+            icon=":material/restart_alt:",
+            width="stretch",
+            key="stream_btn_reset",
+        ):
+            st.session_state["stream_running"] = False
+            st.session_state["stream_cursor"] = min(max(10, batch_size), len(stream_df))
+            st.rerun()
+
+    try:
+        if st.session_state.get("stream_running", False):
+            _render_live_ticking_viewport(
+                stream_df, selected_x, metric_col, window_size, batch_size, z_threshold
+            )
+        else:
+            _render_paused_viewport(
+                stream_df, selected_x, metric_col, window_size, batch_size, z_threshold
+            )
+    except PyBIError as exc:
+        st.error(f"Stream viewport error: {exc}", icon=":material/warning:")
+
+
 def render_canvas_workspace() -> None:
-    """Render Workspace 2 (Visual Explorer & Interactive Dashboard)."""
+    """Render Workspace 2 (Visual Explorer, Interactive Dashboard & Live Stream Mode)."""
     cleaned_df: pd.DataFrame | None = st.session_state.get("cleaned_df")
     column_types: dict[str, str] = st.session_state.get("column_types", {})
     if cleaned_df is None:
@@ -250,15 +522,23 @@ def render_canvas_workspace() -> None:
             icon=":material/warning:",
         )
 
-    bar_left, bar_right = st.columns([3, 1.2], vertical_alignment="center")
+    bar_left, bar_mid, bar_right = st.columns([2.6, 1.0, 1.2], vertical_alignment="center")
     with bar_left:
         section_header(
-            "bar_chart",
-            "Visual Explorer & Interactive Dashboard",
-            subtitle="Slice records dynamically, customize visuals, or auto-generate an executive view in one click.",
+            "radio" if st.session_state.get("stream_enabled") else "bar_chart",
+            "Live Telemetry & Anomaly Radar"
+            if st.session_state.get("stream_enabled")
+            else "Visual Explorer & Interactive Dashboard",
+            subtitle=(
+                "Real-time sliding-window telemetry playback with live z-score spike detection."
+                if st.session_state.get("stream_enabled")
+                else "Slice records dynamically, customize visuals, or auto-generate an executive view in one click."
+            ),
         )
+    with bar_mid:
+        live_mode = st.toggle("Live Stream Mode", key="stream_enabled")
     with bar_right:
-        if st.button(
+        if not live_mode and st.button(
             "Auto-Generate Dashboard",
             icon=":material/auto_awesome:",
             type="primary",
@@ -275,6 +555,10 @@ def render_canvas_workspace() -> None:
                 st.rerun()
             except PyBIError as exc:
                 st.error(f"Auto-dashboard failed: {exc}", icon=":material/warning:")
+
+    if live_mode:
+        _render_live_stream_mode(filtered_df, column_types)
+        return
 
     columns = list(cleaned_df.columns)
     left_col, right_col = st.columns([1, 2.2], gap="large")

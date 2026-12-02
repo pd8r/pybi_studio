@@ -50,6 +50,12 @@ def init_session_state() -> None:
         "kpis": [],
         "charts": [],
         "auto_narrative": [],
+        "stream_enabled": False,
+        "stream_running": False,
+        "stream_cursor": 0,
+        "stream_window_size": 40,
+        "stream_batch_size": 3,
+        "stream_z_threshold": 2.5,
         "ml_config": None,
         "ml_result": None,
         "ml_arena_results": None,
@@ -82,9 +88,11 @@ def sync_session_contract() -> SessionStateContract:
 
 
 def _clear_filter_widget_keys() -> None:
-    """Remove dynamic filter widget keys from `st.session_state` on reset."""
+    """Remove dynamic filter and stream widget keys from `st.session_state` on reset."""
     for key in list(st.session_state.keys()):
-        if isinstance(key, str) and key.startswith("filter_widget_"):
+        if isinstance(key, str) and (
+            key.startswith("filter_widget_") or key.startswith("stream_widget_")
+        ):
             del st.session_state[key]
 
 
@@ -116,6 +124,12 @@ def reset_on_new_dataset(raw_df: pd.DataFrame, dataset_name: str) -> None:
     st.session_state["kpis"] = []
     st.session_state["charts"] = []
     st.session_state["auto_narrative"] = []
+    st.session_state["stream_enabled"] = False
+    st.session_state["stream_running"] = False
+    st.session_state["stream_cursor"] = 0
+    st.session_state["stream_window_size"] = 40
+    st.session_state["stream_batch_size"] = 3
+    st.session_state["stream_z_threshold"] = 2.5
     st.session_state["ml_config"] = None
     st.session_state["ml_result"] = None
     st.session_state["ml_arena_results"] = None
