@@ -10,10 +10,17 @@ from core.contracts import (
     AggregationType,
     ChartSpec,
     ChartType,
+    FilterSpec,
     KPIAggregationType,
     KPISpec,
 )
 from core.exceptions import PyBIError
+from core.filter_engine import apply_filters
+from core.nl_copilot import (
+    ENGINE_GEMINI,
+    get_suggested_prompts,
+    parse_natural_language_query,
+)
 from core.stream_engine import (
     build_live_stream_figure,
     detect_stream_anomalies,
@@ -193,6 +200,181 @@ def _render_smart_narrative_card(
     with st.container(border=True):
         section_header("sparkles", "Executive Narrative", level="card")
         st.markdown("\n".join(f"- {bullet}" for bullet in bullets))
+
+
+def _apply_copilot_filters(
+    cleaned_df: pd.DataFrame,
+    parsed_filters: list[FilterSpec],
+) -> None:
+    """Merge Copilot-parsed FilterSpecs into active session filters and reset slicer widgets."""
+    existing_by_col = {
+        flt.column: flt for flt in st.session_state.get("filters", [])
+    }
+    for flt in parsed_filters:
+        existing_by_col[flt.column] = flt
+    merged = list(existing_by_col.values())
+
+    for key in list(st.session_state.keys()):
+        if isinstance(key, str) and key.startswith("filter_widget_"):
+            del st.session_state[key]
+
+    st.session_state["filters"] = merged
+    try:
+        st.session_state["filtered_df"] = apply_filters(cleaned_df, merged)
+    except PyBIError as exc:
+        st.warning(f"Filter application warning: {exc}", icon=":material/warning:")
+    sync_session_contract()
+
+
+def _render_copilot_result(
+    result: dict[str, object],
+    cleaned_df: pd.DataFrame,
+) -> None:
+    """Render parsed Copilot engine badge, explanation, chart preview, and action buttons."""
+    engine = str(result.get("engine", "Offline Semantic Engine"))
+    is_gemini = engine == ENGINE_GEMINI
+    badge_color = "#A78BFA" if is_gemini else "#60A5FA"
+    badge_bg = "rgba(139,92,246,0.14)" if is_gemini else "rgba(59,130,246,0.14)"
+    badge_border = "rgba(139,92,246,0.38)" if is_gemini else "rgba(59,130,246,0.38)"
+    badge_icon = get_svg_icon("sparkles" if is_gemini else "cpu", size=13, color=badge_color)
+
+    st.markdown(
+        f"""
+        <div style="display:inline-flex;align-items:center;gap:0.4rem;
+                    padding:0.25rem 0.7rem;border-radius:999px;margin:0.25rem 0 0.45rem;
+                    border:1px solid {badge_border};background:{badge_bg};
+                    color:#E5E7EB;font-size:0.78rem;font-weight:600;">
+            {badge_icon}
+            <span>{engine}</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown(str(result.get("explanation", "")))
+
+    for warn in result.get("warnings") or []:  # type: ignore[union-attr]
+        st.warning(str(warn), icon=":material/warning:")
+
+    preview_fig = result.get("preview_figure")
+    if preview_fig is not None:
+        st.plotly_chart(
+            style_figure_for_ui(preview_fig, height=340, show_title=True),  # type: ignore[arg-type]
+            width="stretch",
+            key="copilot_preview_chart",
+        )
+
+    chart_spec = result.get("chart_spec")
+    parsed_filters: list[FilterSpec] = list(result.get("filters") or [])  # type: ignore[arg-type]
+    if chart_spec is not None or parsed_filters:
+        a1, a2, _ = st.columns([1.4, 1.4, 1.2])
+        if chart_spec is not None and a1.button(
+            "Pin Chart to Dashboard",
+            icon=":material/push_pin:",
+            type="primary",
+            width="stretch",
+            key="copilot_pin_chart_btn",
+        ):
+            pinned = [*st.session_state.get("charts", []), chart_spec]
+            st.session_state["charts"] = pinned
+            sync_session_contract()
+            st.rerun()
+
+        if parsed_filters and a2.button(
+            f"Apply Parsed Filters ({len(parsed_filters)})",
+            icon=":material/filter_alt:",
+            width="stretch",
+            key="copilot_apply_filters_btn",
+        ):
+            _apply_copilot_filters(cleaned_df, parsed_filters)
+            st.rerun()
+
+
+def _render_copilot_card(
+    cleaned_df: pd.DataFrame,
+    filtered_df: pd.DataFrame,
+    column_types: dict[str, str],
+) -> None:
+    """Render the Talk to Your Data Natural Language Copilot card above the Dashboard Grid."""
+    with st.container(border=True):
+        section_header(
+            "message_square",
+            "Talk to Your Data Copilot",
+            subtitle="Ask in plain English or French to generate charts and filters",
+            level="card",
+        )
+
+        pending = st.session_state.pop("_copilot_pending_query", None)
+        if pending is not None:
+            st.session_state["copilot_query_input"] = pending
+            st.session_state["copilot_query"] = pending
+
+        q_col, btn_col = st.columns([3.6, 1.2], vertical_alignment="bottom")
+        query_text = q_col.text_input(
+            "Ask a question about your dataset",
+            value=st.session_state.get("copilot_query", ""),
+            placeholder="e.g., Bar chart of average metric by category, trend over time, or top 5 groups...",
+            key="copilot_query_input",
+            label_visibility="collapsed",
+        )
+        ask_clicked = btn_col.button(
+            "Ask Copilot",
+            icon=":material/auto_awesome:",
+            type="primary",
+            width="stretch",
+            key="copilot_ask_btn",
+        )
+
+        with st.expander("Engine Settings", icon=":material/tune:", expanded=False):
+            st.caption(
+                "Offline Semantic Engine is active by default (zero external dependencies, "
+                "zero data leaves your machine). Optionally enter a Gemini API key for LLM parsing."
+            )
+            api_key = st.text_input(
+                "Optional Gemini API Key",
+                type="password",
+                placeholder="Paste Gemini API key (optional)",
+                key="copilot_gemini_api_key",
+            )
+
+        suggestions = get_suggested_prompts(cleaned_df, column_types)
+        triggered_query: str | None = None
+        if suggestions:
+            st.caption("Suggested prompts")
+            for start in range(0, len(suggestions), 2):
+                pair = suggestions[start : start + 2]
+                p_cols = st.columns(len(pair))
+                for idx, (col_box, prompt_text) in enumerate(zip(p_cols, pair)):
+                    if col_box.button(
+                        prompt_text,
+                        key=f"copilot_suggest_{start + idx}",
+                        width="stretch",
+                    ):
+                        triggered_query = prompt_text
+
+        target_df = filtered_df if not filtered_df.empty else cleaned_df
+        if triggered_query is not None:
+            st.session_state["_copilot_pending_query"] = triggered_query
+            st.session_state["copilot_query"] = triggered_query
+            try:
+                st.session_state["copilot_last_result"] = parse_natural_language_query(
+                    triggered_query, target_df, column_types, api_key=api_key or None
+                )
+            except PyBIError as exc:
+                st.error(f"Copilot error: {exc}", icon=":material/warning:")
+            st.rerun()
+        elif ask_clicked:
+            st.session_state["copilot_query"] = query_text
+            try:
+                st.session_state["copilot_last_result"] = parse_natural_language_query(
+                    query_text, target_df, column_types, api_key=api_key or None
+                )
+            except PyBIError as exc:
+                st.error(f"Copilot error: {exc}", icon=":material/warning:")
+
+        last_result = st.session_state.get("copilot_last_result")
+        if last_result is not None:
+            st.divider()
+            _render_copilot_result(last_result, cleaned_df)
 
 
 def _render_pinned_dashboard(
@@ -571,4 +753,5 @@ def render_canvas_workspace() -> None:
         render_kpi_cards(filtered_df, st.session_state.get("kpis", []))
         _render_live_preview(filtered_df, draft_spec, column_types)
         _render_smart_narrative_card(filtered_df, column_types)
+        _render_copilot_card(cleaned_df, filtered_df, column_types)
         _render_pinned_dashboard(filtered_df, column_types)

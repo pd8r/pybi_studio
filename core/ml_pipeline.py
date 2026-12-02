@@ -6,6 +6,7 @@ inside `sklearn.pipeline.Pipeline` and fitted only on training splits.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -26,11 +27,18 @@ from sklearn.metrics import (
     recall_score,
     root_mean_squared_error,
 )
+from sklearn.model_selection import (
+    KFold,
+    RandomizedSearchCV,
+    StratifiedKFold,
+    TimeSeriesSplit,
+    cross_val_score,
+    train_test_split,
+)
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVC
-from sklearn.model_selection import train_test_split
 
 from core.contracts import MLConfig
 from core.exceptions import EmptyDatasetError, MLConfigurationError
@@ -452,6 +460,153 @@ def _evaluate_classification(
     return metrics, explanations, {"confusion_matrix": fig_cm}, preds_df, pos_label, classes
 
 
+def _get_param_distributions(model_name: str, task_type: str) -> dict[str, list[Any]]:
+    """Return fast, practical hyperparameter search spaces keyed for Pipeline (`model__*`)."""
+    if model_name == "logistic_regression":
+        return {"model__C": [0.05, 0.25, 1.0, 5.0, 15.0]}
+    if model_name == "svc":
+        return {"model__C": [0.1, 1.0, 5.0, 15.0], "model__gamma": ["scale", "auto", 0.01, 0.1]}
+    if model_name in ("naive_bayes", "gaussian_nb"):
+        return {"model__var_smoothing": [1e-11, 1e-9, 1e-7, 1e-5, 1e-3]}
+    if model_name in ("random_forest", "random_forest_regressor", "random_forest_classifier"):
+        return {
+            "model__n_estimators": [30, 60, 100],
+            "model__max_depth": [None, 4, 8, 12],
+            "model__min_samples_split": [2, 5, 10],
+        }
+    if model_name == "ridge" and task_type == "regression":
+        return {"model__alpha": [0.01, 0.1, 1.0, 10.0, 50.0]}
+    return {}
+
+
+def _build_cv_splitter(config: MLConfig, y_train: pd.Series) -> tuple[Any, str]:
+    """Select a leak-free cross-validation splitter matching the active split strategy."""
+    n_train = len(y_train)
+    max_splits = max(2, min(config.cv_folds, n_train - 1))
+
+    if config.split_strategy == "chronological":
+        return TimeSeriesSplit(n_splits=max_splits), f"TimeSeriesSplit(n_splits={max_splits})"
+
+    if config.task_type == "classification":
+        min_class = int(y_train.value_counts().min())
+        if min_class >= 2:
+            strat_splits = max(2, min(max_splits, min_class))
+            splitter = StratifiedKFold(
+                n_splits=strat_splits, shuffle=True, random_state=config.random_state
+            )
+            return splitter, f"StratifiedKFold(n_splits={strat_splits})"
+
+    splitter = KFold(n_splits=max_splits, shuffle=True, random_state=config.random_state)
+    return splitter, f"KFold(n_splits={max_splits})"
+
+
+def _format_cv_trials(cv_results: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract sorted, JSON-friendly CV trial records from `RandomizedSearchCV.cv_results_`."""
+    ranks = cv_results.get("rank_test_score", [])
+    means = cv_results.get("mean_test_score", [])
+    stds = cv_results.get("std_test_score", [])
+    params_list = cv_results.get("params", [])
+
+    trials: list[dict[str, Any]] = []
+    for rank, mean_s, std_s, raw_params in zip(ranks, means, stds, params_list):
+        clean_params = {
+            k.removeprefix("model__"): _to_native_scalar(v) for k, v in raw_params.items()
+        }
+        mean_val = None if (mean_s is None or np.isnan(mean_s)) else round(float(mean_s), 4)
+        std_val = None if (std_s is None or np.isnan(std_s)) else round(float(std_s), 4)
+        trials.append(
+            {
+                "rank": int(rank),
+                "params": clean_params,
+                "mean_cv_score": mean_val,
+                "std_cv_score": std_val,
+            }
+        )
+    return sorted(trials, key=lambda item: item["rank"])
+
+
+def _fit_or_tune_pipeline(
+    pipeline: Pipeline,
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    config: MLConfig,
+    warnings: list[str],
+) -> tuple[Pipeline, dict[str, Any]]:
+    """Fit pipeline on `X_train`, optionally running leak-free `RandomizedSearchCV`."""
+    if not config.enable_tuning:
+        pipeline.fit(X_train, y_train)
+        return pipeline, {
+            "enabled": False,
+            "best_params": {},
+            "best_cv_score": None,
+            "cv_strategy": "none",
+            "trials": [],
+        }
+
+    cv_splitter, cv_label = _build_cv_splitter(config, y_train)
+    scoring = "r2" if config.task_type == "regression" else "f1_weighted"
+    param_dist = _get_param_distributions(config.model_name, config.task_type)
+
+    if not param_dist:
+        scores = cross_val_score(
+            pipeline, X_train, y_train, cv=cv_splitter, scoring=scoring, error_score=np.nan
+        )
+        valid_scores = scores[~np.isnan(scores)]
+        best_cv = round(float(valid_scores.mean()), 4) if len(valid_scores) > 0 else None
+        std_cv = round(float(valid_scores.std()), 4) if len(valid_scores) > 0 else None
+        pipeline.fit(X_train, y_train)
+        return pipeline, {
+            "enabled": True,
+            "best_params": {},
+            "best_cv_score": best_cv,
+            "cv_strategy": cv_label,
+            "trials": [
+                {"rank": 1, "params": {}, "mean_cv_score": best_cv, "std_cv_score": std_cv}
+            ],
+        }
+
+    total_combos = math.prod(len(vals) for vals in param_dist.values())
+    n_iter = min(8, total_combos)
+    search = RandomizedSearchCV(
+        estimator=pipeline,
+        param_distributions=param_dist,
+        n_iter=n_iter,
+        cv=cv_splitter,
+        scoring=scoring,
+        random_state=config.random_seed,
+        refit=True,
+        n_jobs=1,
+        error_score=np.nan,
+    )
+    search.fit(X_train, y_train)
+
+    best_score_raw = search.best_score_
+    if best_score_raw is None or np.isnan(best_score_raw):
+        warnings.append(
+            "All CV folds returned undefined scores (e.g., single-class chronological fold); "
+            "fitted default estimator on full training split instead."
+        )
+        pipeline.fit(X_train, y_train)
+        return pipeline, {
+            "enabled": True,
+            "best_params": {},
+            "best_cv_score": None,
+            "cv_strategy": cv_label,
+            "trials": _format_cv_trials(search.cv_results_),
+        }
+
+    best_params = {
+        k.removeprefix("model__"): _to_native_scalar(v) for k, v in search.best_params_.items()
+    }
+    return search.best_estimator_, {
+        "enabled": True,
+        "best_params": best_params,
+        "best_cv_score": round(float(best_score_raw), 4),
+        "cv_strategy": cv_label,
+        "trials": _format_cv_trials(search.cv_results_),
+    }
+
+
 def _extract_feature_metadata(
     X_train: pd.DataFrame,
     feature_cols: list[str],
@@ -541,7 +696,7 @@ def train_and_evaluate(
     )
     estimator = _create_estimator(config)
     pipeline = Pipeline([("preprocessor", preprocessor), ("model", estimator)])
-    pipeline.fit(X_train, y_train)
+    pipeline, tuning_summary = _fit_or_tune_pipeline(pipeline, X_train, y_train, config, warnings)
 
     feature_metadata = _extract_feature_metadata(X_train, config.feature_cols, column_types)
 
@@ -568,6 +723,10 @@ def train_and_evaluate(
         "feature_metadata": feature_metadata,
         "positive_class": pos_class,
         "classes": classes,
+        "tuning_summary": tuning_summary,
+        "X_train": X_train.copy(),
+        "X_test": X_test.copy(),
+        "y_test": y_test.copy(),
         "warnings": warnings,
     }
 

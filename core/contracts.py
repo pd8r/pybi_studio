@@ -198,6 +198,8 @@ class MLConfig(BaseModel):
         numeric_imputation: Strategy for imputing missing numeric features inside Pipeline.
         categorical_imputation: Strategy for imputing missing categorical features inside Pipeline.
         scale_numeric: Whether to apply StandardScaler to numeric features inside Pipeline.
+        enable_tuning: Whether to run leak-free CV hyperparameter tuning on X_train.
+        cv_folds: Number of cross-validation splits used when `enable_tuning` is True.
         hyperparams: Optional estimator hyperparameters.
     """
 
@@ -213,6 +215,8 @@ class MLConfig(BaseModel):
     numeric_imputation: Literal["mean", "median", "most_frequent"] = "median"
     categorical_imputation: Literal["most_frequent", "constant"] = "most_frequent"
     scale_numeric: bool = True
+    enable_tuning: bool = False
+    cv_folds: int = Field(default=3, ge=2, le=10)
     hyperparams: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")

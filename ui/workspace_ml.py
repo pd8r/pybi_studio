@@ -11,6 +11,7 @@ from core.contracts import MLConfig, MLTaskType, SplitStrategy
 from core.exceptions import PyBIError
 from core.ml_pipeline import predict_single_instance, train_and_evaluate
 from core.persistence import export_dataframe_csv
+from core.xai_engine import compute_global_importance, explain_single_prediction
 from ui.components.chart_theme import style_figure_for_ui
 from ui.components.icons import section_header
 from ui.state_manager import sync_session_contract
@@ -126,6 +127,15 @@ def _render_ml_config_form(
             options=model_choices,
             key="ml_model_select",
         )
+        enable_tuning = st.toggle(
+            "AutoML Hyperparameter Tuning (CV)",
+            value=False,
+            key="ml_enable_tuning_toggle",
+            help=(
+                "Run leak-free RandomizedSearchCV strictly on the training split "
+                "(TimeSeriesSplit for chronological splits, StratifiedKFold/KFold for random)."
+            ),
+        )
 
         run_clicked = st.button(
             "Train & Evaluate on Held-Out Test Set",
@@ -147,6 +157,7 @@ def _render_ml_config_form(
                 test_size=float(test_size),
                 random_state=random_seed,
                 positive_class=pos_class,
+                enable_tuning=bool(enable_tuning),
             )
             return cfg, mode, True
         except ValueError as exc:
@@ -250,6 +261,83 @@ def _render_evaluation_diagnostics(result: dict[str, Any]) -> None:
             st.error(str(exc))
 
 
+def _render_tuning_summary(result: dict[str, Any]) -> None:
+    """Display AutoML cross-validation tuning summary when hyperparameter search was enabled."""
+    summary: dict[str, Any] = result.get("tuning_summary") or {}
+    if not summary.get("enabled"):
+        return
+
+    with st.container(border=True):
+        section_header(
+            "sliders",
+            "AutoML Hyperparameter Tuning Summary",
+            subtitle="Leak-free cross-validation executed strictly on the training split",
+            level="card",
+        )
+        t1, t2, t3 = st.columns([1.3, 1.0, 2.0])
+        t1.metric(label="CV STRATEGY", value=str(summary.get("cv_strategy", "N/A")))
+        best_score = summary.get("best_cv_score")
+        t2.metric(
+            label="BEST CV SCORE",
+            value=f"{best_score:.4f}" if isinstance(best_score, (int, float)) else "N/A",
+        )
+        best_params: dict[str, Any] = summary.get("best_params") or {}
+        if best_params:
+            formatted = ", ".join(f"`{k}={v}`" for k, v in best_params.items())
+            t3.markdown(f"**Best Hyperparameters**\n\n{formatted}")
+        else:
+            t3.markdown("**Best Hyperparameters**\n\nDefault estimator parameters (no tunable grid)")
+
+        trials = summary.get("trials") or []
+        if trials:
+            with st.expander("View Cross-Validation Trials", icon=":material/tune:"):
+                trial_rows = [
+                    {
+                        "Rank": item["rank"],
+                        "Mean CV Score": item["mean_cv_score"],
+                        "Std CV Score": item["std_cv_score"],
+                        "Parameters": ", ".join(f"{k}={v}" for k, v in item["params"].items())
+                        or "default",
+                    }
+                    for item in trials
+                ]
+                st.dataframe(pd.DataFrame(trial_rows), width="stretch", hide_index=True)
+
+
+def _render_global_xai(result: dict[str, Any]) -> None:
+    """Render leak-free global permutation importance on the held-out test set."""
+    X_test: pd.DataFrame | None = result.get("X_test")
+    y_test: pd.Series | None = result.get("y_test")
+    if X_test is None or y_test is None:
+        return
+
+    with st.container(border=True):
+        section_header(
+            "eye",
+            "Explainable AI — Global Feature Importance",
+            subtitle="Model-agnostic permutation importance evaluated on the held-out test set",
+            level="card",
+        )
+        try:
+            cached = result.get("_global_xai")
+            if cached is None:
+                cached = compute_global_importance(
+                    result["pipeline"],
+                    X_test,
+                    y_test,
+                    result["task_type"],
+                    positive_class=result.get("positive_class"),
+                )
+                result["_global_xai"] = cached
+            st.plotly_chart(
+                style_figure_for_ui(cached["figure"], height=330, show_title=False),
+                width="stretch",
+                key=f"ml_global_xai_{result['model_name']}",
+            )
+        except PyBIError as exc:
+            st.warning(f"Global explainability unavailable: {exc}", icon=":material/warning:")
+
+
 def _render_what_if_simulator(result: dict[str, Any]) -> None:
     """Render dynamic What-If Prediction Simulator powered by `feature_metadata`."""
     section_header("flask_conical", "Interactive What-If Prediction Simulator")
@@ -311,6 +399,28 @@ def _render_what_if_simulator(result: dict[str, Any]) -> None:
                     st.caption(
                         f"Point estimate generated by `{result['model_name']}` using leak-free training preprocessing."
                     )
+
+            X_train: pd.DataFrame | None = result.get("X_train")
+            if X_train is not None and not X_train.empty:
+                st.divider()
+                section_header(
+                    "eye",
+                    "Local Prediction Driver Waterfall",
+                    subtitle="How each selected input pushes this prediction above or below the training baseline",
+                    level="card",
+                )
+                local_xai = explain_single_prediction(
+                    result["pipeline"],
+                    X_train,
+                    inputs,
+                    result["task_type"],
+                    positive_class=result.get("positive_class"),
+                )
+                st.plotly_chart(
+                    style_figure_for_ui(local_xai["figure"], height=350, show_title=False),
+                    width="stretch",
+                    key=f"ml_local_waterfall_{result['model_name']}",
+                )
         except PyBIError as exc:
             st.error(f"Inference error: {exc}")
 
@@ -359,5 +469,7 @@ def render_ml_workspace() -> None:
                     "then click **Train & Evaluate on Held-Out Test Set**."
                 )
         else:
+            _render_tuning_summary(ml_result)
             _render_evaluation_diagnostics(ml_result)
+            _render_global_xai(ml_result)
             _render_what_if_simulator(ml_result)

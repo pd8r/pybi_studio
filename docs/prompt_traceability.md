@@ -19,6 +19,8 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-09` | Phase 9 | UI chart & chrome polish: donut slice label layout, deduplicated pinned card titles, and dev chrome removal | `app.py`, `ui/workspace_canvas.py`, `ui/components/chart_theme.py` |
 | `PROMPT-10` | Phase 10 | One-Click Auto-Dashboard, Smart Narrative engine, and self-contained interactive HTML executive report export | `core/auto_bi.py`, `core/html_exporter.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/workspace_reports.py`, `tests/test_auto_bi_and_html.py` |
 | `PROMPT-11` | Phase 11 | Live Real-Time Streaming Dashboard Mode & Z-Score Anomaly Radar (`@st.fragment`) | `core/stream_engine.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/components/icons.py`, `tests/test_stream_engine.py` |
+| `PROMPT-12` | Phase 12 | Leak-free AutoML hyperparameter tuning (`RandomizedSearchCV`) and model-agnostic Explainable AI (Permutation Importance + What-If Waterfall) | `core/contracts.py`, `core/ml_pipeline.py`, `core/xai_engine.py`, `ui/workspace_ml.py`, `ui/components/icons.py`, `tests/test_xai_and_automl.py` |
+| `PROMPT-13` | Phase 13 | Natural Language "Talk to Your Data" Copilot (contract-only bilingual offline parser + optional Gemini fallback) | `core/nl_copilot.py`, `ui/workspace_canvas.py`, `ui/state_manager.py`, `ui/components/filter_sidebar.py`, `ui/components/icons.py`, `tests/test_nl_copilot.py` |
 
 ---
 
@@ -356,6 +358,85 @@ This document records design decisions, architectural constraints, and edge-case
   - Executed `pytest -v` — **95 passed in 8.98s** across all phases; verified live streaming and anomaly spike detection visually on `data/industrial_sensors.csv`.
 - **Reflection:**
   - Isolating live telemetry updates inside `@st.fragment(run_every=1.0)` refreshes only the streaming viewport every second without rerunning the entire application or mutating underlying DataFrames.
+### PROMPT-12: AutoML Hyperparameter Tuning & Explainable AI Workbench
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Add leak-free cross-validated hyperparameter tuning (`RandomizedSearchCV`) inside `core/ml_pipeline.py` and build a model-agnostic Explainable AI engine (`core/xai_engine.py`) providing Global Feature Importance and Local What-If Driver Waterfall charts in `4. ML Studio`.
+- **Exact Prompt:**
+  > Read GEMINI.md, core/contracts.py, core/ml_pipeline.py, ui/workspace_ml.py, ui/components/chart_theme.py, and ui/components/icons.py before writing code. Strictly obey all rules in GEMINI.md (zero streamlit imports inside core/, zero inplace=True, zero hardcoded column names, and zero Unicode emojis in ui/—use Lucide SVGs and :material/...: icons only).
+  > Task — Phase 12 (AutoML Hyperparameter Tuning & Explainable AI Workbench):
+  > 1. Leak-Free AutoML Hyperparameter Tuning (core/contracts.py & core/ml_pipeline.py):
+  >   - Add enable_tuning: bool = False (and cv_folds: int = 3) to MLConfig in core/contracts.py with backward-compatible defaults so existing tests and configs remain 100% valid.
+  >   - In core/ml_pipeline.py, when config.enable_tuning is True:
+  >     - Run RandomizedSearchCV (with n_iter=8, random_state=config.random_seed) strictly on X_train, y_train (zero test-set leakage).
+  >     - Use TimeSeriesSplit(n_splits=cv_folds) when config.split_strategy == "chronological", and StratifiedKFold (for classification when class counts permit) or KFold (for regression) when "random".
+  >     - Define fast, practical hyperparameter grids for logistic_regression (model__C), svc (model__C, model__gamma), naive_bayes (model__var_smoothing), and random_forest (model__n_estimators, model__max_depth, model__min_samples_split). For linear_regression, handle gracefully (single-fit CV score without crashing).
+  >     - Return tuning_summary in the train_and_evaluate output dict containing {"enabled": bool, "best_params": dict, "best_cv_score": float | None, "cv_strategy": str, "trials": list[dict]}.
+  > 2. Create core/xai_engine.py (Pure Python, Zero Streamlit Imports):
+  >   - compute_global_importance(fitted_pipeline, X_test: pd.DataFrame, y_test: pd.Series, task_type: str, positive_class=None, random_seed: int = 42) -> dict:
+  >     - Runs sklearn.inspection.permutation_importance on the raw input columns of X_test (so importance maps directly to human-readable original features like attendance_rate or program, rather than encoded dummy columns).
+  >     - Returns ranked feature importances (feature, importance_mean, importance_std) and a horizontal Plotly bar chart (go.Figure) with error bars.
+  >   - explain_single_prediction(fitted_pipeline, X_train: pd.DataFrame, input_values: dict, task_type: str, positive_class=None) -> dict:
+  >     - Computes the model's training baseline output (baseline_value: mean prediction or mean positive-class probability across a background sample of X_train) and the current prediction (predicted_value).
+  >     - Computes per-feature local contributions (contributions: list[dict] with feature, value, delta) explaining how each feature pushes the prediction up or down relative to the baseline (using shap if installed and compatible, with a fast, deterministic model-agnostic baseline-substitution fallback that works reliably across all 5 algorithms including SVC and GaussianNB).
+  >     - Builds a Plotly Waterfall Chart (go.Waterfall) showing Baseline → top feature drivers (green positive push #10B981, red negative push #EF4444) → Final Prediction.
+  > 3. Wire into ui/workspace_ml.py & ui/components/icons.py:
+  >   - In ui/workspace_ml.py (Experiment Setup left pane): Add an "AutoML Hyperparameter Tuning (CV)" toggle (st.toggle(...)) that passes enable_tuning=True to MLConfig.
+  >   - In the right-hand results pane:
+  >     - When tuning was enabled, display a compact AutoML Tuning Summary card/expander showing the CV strategy (TimeSeriesSplit vs StratifiedKFold/KFold), Best CV Score, and Best Hyperparameters.
+  >     - Add an Explainable AI (Global Feature Importance) card (using section_header(...)) rendering the permutation importance Plotly chart via style_figure_for_ui(...).
+  >     - Inside the Interactive What-If Prediction Simulator, render the Local Prediction Driver Waterfall chart right below/beside the predicted outcome card so moving any slider immediately updates the waterfall explaining why the prediction changed.
+  > 4. Unit Tests & Verification:
+  >   - Create tests/test_xai_and_automl.py testing:
+  >     - Leak-free AutoML tuning with both chronological (TimeSeriesSplit) and random splits across data/retail_sales.csv, data/student_performance.xlsx, and data/industrial_sensors.csv.
+  >     - compute_global_importance and explain_single_prediction across both regression and classification (including SVC and GaussianNB), verifying waterfall figure creation and non-empty driver attributions.
+  >   - Run pytest -v to confirm all 95 existing tests + all new Phase 12 tests pass.
+  >   - Verify zero Unicode emojis in app.py and ui/, zero streamlit imports in core/, and zero inplace=True occurrences. Summarize the results for PROMPT-12.
+- **Generated Output:**
+  - Extended `MLConfig` (`enable_tuning`, `cv_folds`) and `core/ml_pipeline.py` with strategy-aware CV (`TimeSeriesSplit` for chronological splits, `StratifiedKFold`/`KFold` for random splits) strictly on `X_train`; created `core/xai_engine.py` (`compute_global_importance`, `explain_single_prediction`); wired the AutoML toggle, tuning summary, Global XAI chart, and live What-If Waterfall into `ui/workspace_ml.py`; and added 10 tests in `tests/test_xai_and_automl.py`.
+- **Student Intervention & Debugging:**
+  - **Safeguards & Test Fixes:** Enforced `cv_folds` clamping to available rows/class counts, graceful CV fallback for closed-form `linear_regression`, Pandas 3.0 `pd.NA` normalization inside `core/xai_engine.py`, top-8 + `"Other"` grouping in Waterfall charts, and aligned `AppTest` widget keys/workspace labels (`"4. ML Studio"`) in `tests/test_xai_and_automl.py`.
+- **Validation Evidence:**
+  - Executed `pytest -v` — **105 passed, 0 failed** across all 3 domain datasets; verified 0 `streamlit` references in `core/`, 0 `inplace=True` usages, and 0 Unicode emojis in `app.py` and `ui/`.
+- **Reflection:**
+  - Running `RandomizedSearchCV` strictly inside `X_train` with `TimeSeriesSplit` prevents look-ahead leakage, while model-agnostic permutation importance and additive baseline-substitution waterfalls deliver uniform explainability across all 5 estimators without heavy C-extension dependencies.
+### PROMPT-13: Natural Language "Talk to Your Data" Copilot (Text-to-Chart & Auto-Filter)
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Build a contract-only natural-language query engine (`core/nl_copilot.py`) supporting English and French prompts offline (with optional Gemini REST API support and automatic offline fallback), wired into `2. Visual Canvas`.
+- **Exact Prompt:**
+  > Read GEMINI.md, core/contracts.py, core/filter_engine.py, core/viz_engine.py, ui/state_manager.py, ui/workspace_canvas.py, ui/components/chart_theme.py, and ui/components/icons.py before writing code. Strictly obey all rules in GEMINI.md (zero streamlit imports inside core/, zero inplace=True, zero hardcoded domain column names, zero eval()/exec(), and zero Unicode emojis in ui/—use Lucide SVGs and :material/...: icons only).
+  > Task — Phase 13 (Natural Language "Talk to Your Data" Copilot — Text-to-Chart & Auto-Filter):
+  > 1. Create core/nl_copilot.py (Pure Python, Zero Streamlit Imports):
+  >   - get_suggested_prompts(df: pd.DataFrame, column_types: dict[str, str]) -> list[str]:
+  >     - Dynamically inspects df and column_types to generate 4 clickable, domain-agnostic example queries tailored to the active dataset (e.g., a bar breakdown, a time-series trend if a datetime column exists, a scatter correlation between two numeric columns, and a filtered query using a real category value from the dataset).
+  >   - parse_natural_language_query(query: str, df: pd.DataFrame, column_types: dict[str, str], api_key: str | None = None) -> dict:
+  >     - Safe Contract-Only Architecture: Translates plain English or French user prompts into validated Pydantic ChartSpec, KPISpec, and FilterSpec objects (never executing arbitrary generated Python code).
+  >     - Deterministic Offline Semantic Parser (Default & Fallback):
+  >       - Normalizes and fuzzily matches column names in the prompt (handling spaces vs. underscores, case-insensitivity, and partial matches).
+  >       - Detects chart intent (bar, line/trend/over time, pie/donut/share/proportion, scatter/vs/correlation, histogram/distribution, box, heatmap), aggregation (sum/total, mean/average/avg, count, min, max), and top_n (e.g., "top 5").
+  >       - Detects filter intent from natural language: categorical inclusions/exclusions (e.g., "for East", "in Office", "exclude Online", "without returned") by matching actual unique values present in df, and numeric comparisons (e.g., "unit_price > 100", "above 50", "below 200").
+  >       - Infers sensible defaults when the user omits a chart type (e.g., line if a datetime column is mentioned, bar for categorical + numeric, scatter for two numeric columns, histogram for one numeric column).
+  >     - Optional Online LLM Mode: If api_key is provided (e.g., Gemini REST API via Python's built-in urllib.request, zero extra mandatory packages), requests structured JSON matching ChartSpec/FilterSpec, validates it strictly through Pydantic, and falls back seamlessly to the Offline Semantic Parser if the network or API call fails.
+  >     - Pre-Validation: Validates generated FilterSpecs via apply_filters(...) and ChartSpec via build_chart(...) before returning so the UI never receives a broken spec.
+  >     - Returns {"engine": str, "explanation": str, "chart_spec": ChartSpec | None, "kpi_spec": KPISpec | None, "filters": list[FilterSpec], "preview_figure": go.Figure | None, "warnings": list[str]}.
+  > 2. Wire Copilot into ui/state_manager.py, ui/components/icons.py & ui/workspace_canvas.py:
+  >   - In ui/components/icons.py: Add a monochrome Lucide "message_square" (or "terminal") SVG icon.
+  >   - In ui/state_manager.py: Initialize and reset "copilot_last_result" and "copilot_query" inside reset_on_new_dataset(...).
+  >   - In ui/workspace_canvas.py:
+  >     - Add a sleek "Talk to Your Data" Copilot card (expandable or directly above the Dashboard Grid when not in Live Stream Mode) with section_header("message_square", "Talk to Your Data Copilot", "Ask in plain English or French to generate charts and filters").
+  >     - Render a clean query input bar + "Ask Copilot" button (:material/auto_awesome:), 4 clickable suggested-prompt pill buttons from get_suggested_prompts(...), and a collapsed Engine Settings expander (Offline Semantic Engine active by default, optional Gemini API key input).
+  >     - When a result is generated, display the engine badge (Offline Semantic Engine or Gemini Copilot), a concise explanation of what was parsed, the styled Plotly preview (style_figure_for_ui(...)), and one-click action buttons: "Pin Chart to Dashboard" (:material/push_pin:) and "Apply Parsed Filters" (:material/filter_alt:) if filters were detected.
+  > 3. Unit & Integration Tests (tests/test_nl_copilot.py):
+  >   - Test get_suggested_prompts and parse_natural_language_query across all 3 domain datasets (data/retail_sales.csv, data/student_performance.xlsx, data/industrial_sensors.csv) covering bar/line/scatter/pie/histogram intents, aggregations, categorical & numeric filters, top N, French/English phrasing, ambiguous/empty queries (graceful notice without crashing), and an AppTest UI smoke test in 2. Visual Canvas.
+  >   - Run pytest -v to confirm all 105 existing tests + all new Phase 13 tests pass.
+  >   - Verify zero Unicode emojis in app.py and ui/, zero streamlit imports in core/, and zero inplace=True occurrences. Summarize the results for PROMPT-13.
+- **Generated Output:**
+  - Created `core/nl_copilot.py` (`get_suggested_prompts`, `parse_natural_language_query`), wired the Copilot card, suggested-prompt pills, preview chart, and Pin/Apply Filter actions into `ui/workspace_canvas.py`, synchronized `not_in`/`is_true`/`is_false` filters in `ui/components/filter_sidebar.py`, and added 11 tests in `tests/test_nl_copilot.py`.
+- **Student Intervention & Debugging:**
+  - **Contract-Only Safety & Fallback Verification:** Enforced zero `eval()`/`exec()` execution by translating queries strictly into Pydantic `ChartSpec`/`KPISpec`/`FilterSpec` objects pre-validated against `apply_filters` and `build_chart`; verified live in the browser that an API `HTTPError` triggers a clean fallback to the Offline Semantic Engine without breaking chart generation.
+- **Validation Evidence:**
+  - Executed `pytest -v` — **116 passed, 0 failed** across all 3 domain datasets; confirmed 0 Unicode emojis in `app.py`/`ui/`, 0 `streamlit` imports in `core/`, 0 `eval()`/`exec()` calls, and 0 `inplace=True` usages.
+- **Reflection:**
+  - Pairing a deterministic bilingual offline parser with Pydantic contract validation gives users natural-language BI exploration with zero code-execution risk and zero internet dependency during live demos.
 
 
 

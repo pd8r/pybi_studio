@@ -41,8 +41,17 @@ def _render_discrete_filter(
 
     widget_key = f"filter_widget_cat_{col_name}"
     if widget_key not in st.session_state and col_name in saved_map:
-        saved_vals = saved_map[col_name].values or []
-        st.session_state[widget_key] = [v for v in saved_vals if v in options]
+        saved_flt = saved_map[col_name]
+        if saved_flt.operator == "not_in":
+            excluded = set(saved_flt.values or [])
+            st.session_state[widget_key] = [v for v in options if v not in excluded]
+        elif saved_flt.operator == "is_true":
+            st.session_state[widget_key] = [v for v in options if v is True]
+        elif saved_flt.operator == "is_false":
+            st.session_state[widget_key] = [v for v in options if v is False]
+        else:
+            saved_vals = saved_flt.values or []
+            st.session_state[widget_key] = [v for v in saved_vals if v in options]
 
     selected = st.multiselect(
         label=col_name,
