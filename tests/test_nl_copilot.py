@@ -17,13 +17,19 @@ from streamlit.testing.v1 import AppTest
 from core.contracts import ChartSpec, FilterSpec, KPISpec
 from core.data_manager import detect_column_types, load_dataset
 from core.nl_copilot import (
+    CLAUDE_ENDPOINT,
+    CLAUDE_MODEL,
+    ENGINE_CLAUDE,
+    ENGINE_GEMINI,
     ENGINE_NVIDIA,
     ENGINE_OFFLINE,
+    GEMINI_MODEL,
     NVIDIA_ENDPOINT,
     NVIDIA_MODEL,
     get_suggested_prompts,
     parse_natural_language_query,
 )
+from ui.components.chart_theme import STUDIO_COLORWAY, style_figure_for_ui
 
 
 class TestSuggestedPromptsAcrossDomains:
@@ -264,7 +270,11 @@ class TestOfflineSemanticParser:
 
         monkeypatch.setattr(urllib.request, "urlopen", _fail_http)
         res_http_fb = parse_natural_language_query(
-            "Bar chart of total_revenue by region", df, col_types, api_key="nvapi-invalid"
+            "Bar chart of total_revenue by region",
+            df,
+            col_types,
+            api_key="nvapi-invalid",
+            provider="nvidia",
         )
         assert res_http_fb["engine"] == ENGINE_OFFLINE
         assert isinstance(res_http_fb["preview_figure"], go.Figure)
@@ -276,7 +286,11 @@ class TestOfflineSemanticParser:
 
         monkeypatch.setattr(urllib.request, "urlopen", _fail_url)
         res_url_fb = parse_natural_language_query(
-            "Bar chart of total_revenue by region", df, col_types, api_key="nvapi-offline"
+            "Bar chart of total_revenue by region",
+            df,
+            col_types,
+            api_key="nvapi-offline",
+            provider="nvidia",
         )
         assert res_url_fb["engine"] == ENGINE_OFFLINE
         assert isinstance(res_url_fb["preview_figure"], go.Figure)
@@ -322,6 +336,9 @@ class TestOfflineSemanticParser:
         captured: dict[str, Any] = {}
 
         class _MockResp:
+            def __init__(self, body_dict: dict[str, Any]) -> None:
+                self._raw = json.dumps(body_dict).encode("utf-8")
+
             def __enter__(self) -> _MockResp:
                 return self
 
@@ -329,22 +346,25 @@ class TestOfflineSemanticParser:
                 return None
 
             def read(self) -> bytes:
-                return json.dumps(nim_payload).encode("utf-8")
+                return self._raw
 
         def _mock_urlopen(req: urllib.request.Request, timeout: int = 20) -> _MockResp:
             captured["url"] = req.full_url
-            captured["auth"] = req.get_header("Authorization")
-            captured["content_type"] = req.get_header("Content-type")
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
             captured["body"] = json.loads((req.data or b"{}").decode("utf-8"))
-            return _MockResp()
+            return _MockResp(nim_payload)
 
         monkeypatch.setattr(urllib.request, "urlopen", _mock_urlopen)
         res_ok = parse_natural_language_query(
-            "Revenue by category for East", df, col_types, api_key="nvapi-valid-mock"
+            "Revenue by category for East",
+            df,
+            col_types,
+            api_key="nvapi-valid-mock",
+            provider="nvidia",
         )
         assert captured["url"] == NVIDIA_ENDPOINT
-        assert captured["auth"] == "Bearer nvapi-valid-mock"
-        assert captured["content_type"] == "application/json"
+        assert captured["headers"]["authorization"] == "Bearer nvapi-valid-mock"
+        assert captured["headers"]["content-type"] == "application/json"
         assert captured["body"]["model"] == NVIDIA_MODEL
         assert captured["body"]["temperature"] == 0.0
         assert captured["body"]["max_tokens"] == 1024
@@ -354,6 +374,182 @@ class TestOfflineSemanticParser:
         assert len(res_ok["filters"]) == 1
         assert isinstance(res_ok["filters"][0], FilterSpec)
         assert isinstance(res_ok["preview_figure"], go.Figure)
+
+    def test_multi_provider_gemini_claude_and_offline_guardrails(
+        self,
+        sample_dataset_paths: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        df = load_dataset(sample_dataset_paths["retail"], "retail_sales.csv")
+        col_types = detect_column_types(df)
+
+        structured_json = json.dumps(
+            {
+                "explanation": "Total revenue by region.",
+                "chart_spec": {
+                    "title": "Revenue by Region",
+                    "chart_type": "bar",
+                    "x_col": "region",
+                    "y_col": "total_revenue",
+                    "aggregation": "sum",
+                },
+                "kpi_spec": None,
+                "filters": [],
+            }
+        )
+
+        class _MockResp:
+            def __init__(self, body_dict: dict[str, Any]) -> None:
+                self._raw = json.dumps(body_dict).encode("utf-8")
+
+            def __enter__(self) -> _MockResp:
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+            def read(self) -> bytes:
+                return self._raw
+
+        # 1. Google Gemini provider routing (x-goog-api-key + default gemini-2.5-flash)
+        captured_gem: dict[str, Any] = {}
+
+        def _mock_gemini(req: urllib.request.Request, timeout: int = 20) -> _MockResp:
+            captured_gem["url"] = req.full_url
+            captured_gem["headers"] = {k.lower(): v for k, v in req.header_items()}
+            return _MockResp(
+                {"candidates": [{"content": {"parts": [{"text": structured_json}]}}]}
+            )
+
+        monkeypatch.setattr(urllib.request, "urlopen", _mock_gemini)
+        res_gem = parse_natural_language_query(
+            "Revenue by region",
+            df,
+            col_types,
+            api_key="gem-test-key",
+            provider="gemini",
+        )
+        assert f"/models/{GEMINI_MODEL}:generateContent" in captured_gem["url"]
+        assert captured_gem["headers"]["x-goog-api-key"] == "gem-test-key"
+        assert res_gem["engine"] == ENGINE_GEMINI
+        assert isinstance(res_gem["preview_figure"], go.Figure)
+
+        # 2. Anthropic Claude provider routing (x-api-key + anthropic-version)
+        captured_claude: dict[str, Any] = {}
+
+        def _mock_claude(req: urllib.request.Request, timeout: int = 20) -> _MockResp:
+            captured_claude["url"] = req.full_url
+            captured_claude["headers"] = {k.lower(): v for k, v in req.header_items()}
+            captured_claude["body"] = json.loads((req.data or b"{}").decode("utf-8"))
+            return _MockResp({"content": [{"type": "text", "text": structured_json}]})
+
+        monkeypatch.setattr(urllib.request, "urlopen", _mock_claude)
+        res_claude = parse_natural_language_query(
+            "Revenue by region",
+            df,
+            col_types,
+            api_key="sk-ant-mock",
+            provider="claude",
+        )
+        assert captured_claude["url"] == CLAUDE_ENDPOINT
+        assert captured_claude["headers"]["x-api-key"] == "sk-ant-mock"
+        assert captured_claude["headers"]["anthropic-version"] == "2023-06-01"
+        assert captured_claude["body"]["model"] == CLAUDE_MODEL
+        assert res_claude["engine"] == ENGINE_CLAUDE
+        assert isinstance(res_claude["preview_figure"], go.Figure)
+
+        # 3. Missing API key on online provider falls back cleanly to Offline Semantic Engine
+        res_no_key = parse_natural_language_query(
+            "Bar chart of total_revenue by region",
+            df,
+            col_types,
+            api_key="",
+            provider="claude",
+        )
+        assert res_no_key["engine"] == ENGINE_OFFLINE
+        assert any("no api key" in w.lower() for w in res_no_key["warnings"])
+
+        # 4. provider="offline" never performs network calls even if an api_key string is present
+        def _must_not_call(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("Offline provider must never make network calls")
+
+        monkeypatch.setattr(urllib.request, "urlopen", _must_not_call)
+        res_off = parse_natural_language_query(
+            "Bar chart of total_revenue by region",
+            df,
+            col_types,
+            api_key="unused-key",
+            provider="offline",
+        )
+        assert res_off["engine"] == ENGINE_OFFLINE
+        assert isinstance(res_off["preview_figure"], go.Figure)
+
+
+class TestStudioThemeAndSettingsPersistence:
+    """Verify Dark/Light Plotly theming, vibrant multi-hue palette, and persistent Studio Settings."""
+
+    def test_style_figure_for_ui_dark_vs_light_and_vibrant_palette(self) -> None:
+        bar_dark = go.Figure(data=[go.Bar(x=["A", "B"], y=[10, 20])])
+        styled_dark = style_figure_for_ui(bar_dark, theme="dark")
+        assert list(styled_dark.layout.colorway) == STUDIO_COLORWAY
+        assert styled_dark.layout.font.color == "#E5E7EB"
+        assert styled_dark.layout.hoverlabel.bgcolor == "#14161A"
+        assert styled_dark.data[0].marker.color == STUDIO_COLORWAY[0]
+
+        bar_light = go.Figure(data=[go.Bar(x=["A", "B"], y=[10, 20])])
+        styled_light = style_figure_for_ui(bar_light, theme="light")
+        assert list(styled_light.layout.colorway) == STUDIO_COLORWAY
+        assert styled_light.layout.font.color == "#0F172A"
+        assert styled_light.layout.hoverlabel.bgcolor == "#FFFFFF"
+        assert styled_light.data[0].marker.color == STUDIO_COLORWAY[0]
+
+        # Waterfall custom colors are preserved intact
+        wf = go.Figure(
+            data=[
+                go.Waterfall(
+                    x=["Base", "Feat", "Total"],
+                    y=[10, 5, 0],
+                    measure=["absolute", "relative", "total"],
+                    increasing={"marker": {"color": "#10B981"}},
+                )
+            ]
+        )
+        styled_wf = style_figure_for_ui(wf, theme="light")
+        assert styled_wf.data[0].increasing.marker.color == "#10B981"
+
+    def test_global_settings_persist_across_dataset_switches(self, project_root: Path) -> None:
+        at = AppTest.from_file(str(project_root / "app.py"), default_timeout=25)
+        at.run()
+        assert not at.exception
+        assert at.button(key="studio_settings_btn") is not None
+
+        # Simulate saved global Studio Settings (Light theme + Gemini provider)
+        at.session_state["ui_theme"] = "light"
+        at.session_state["copilot_provider"] = "gemini"
+        at.session_state["copilot_api_key"] = "mock-session-key"
+        at.session_state["copilot_model"] = "gemini-2.5-flash"
+        at.run()
+        assert not at.exception
+
+        # Load retail dataset and switch to 2. Visual Canvas in Light Mode
+        at.button(key="load_sample_retail_sales.csv").click().run()
+        assert not at.exception
+        assert at.session_state["ui_theme"] == "light"
+        assert at.session_state["copilot_provider"] == "gemini"
+        assert at.session_state["copilot_api_key"] == "mock-session-key"
+        assert at.session_state["copilot_model"] == "gemini-2.5-flash"
+
+        at.segmented_control(key="active_workspace").set_value("2. Visual Canvas").run()
+        assert not at.exception
+
+        # Switch dataset -> global settings remain intact while dataset-specific copilot result resets
+        at.segmented_control(key="active_workspace").set_value("1. Data & Prep").run()
+        at.button(key="load_sample_student_performance.xlsx").click().run()
+        assert not at.exception
+        assert at.session_state["ui_theme"] == "light"
+        assert at.session_state["copilot_provider"] == "gemini"
+        assert at.session_state["copilot_api_key"] == "mock-session-key"
+        assert at.session_state["copilot_model"] == "gemini-2.5-flash"
 
 
 class TestCopilotUIWiring:

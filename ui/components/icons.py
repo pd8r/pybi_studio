@@ -171,26 +171,34 @@ def section_header(
     subtitle: str | None = None,
     *,
     level: str = "section",
-    icon_color: str = "#60A5FA",
+    icon_color: str | None = None,
 ) -> None:
     """Render a flex-aligned Lucide SVG icon with clean SaaS section typography.
+
+    Automatically adapts title, subtitle, and default icon colors to the active
+    Dark or Light studio theme (`st.session_state["ui_theme"]`).
 
     Args:
         icon_name: Key in `_LUCIDE_PATHS`.
         title: Section heading text (HTML-escaped).
         subtitle: Optional muted description rendered beneath the heading.
         level: `'section'` for primary section headings or `'card'` for compact card headings.
-        icon_color: Stroke color for the vector icon (`#60A5FA` or `#9CA3AF`).
+        icon_color: Optional explicit stroke color for the vector icon.
     """
+    is_light = st.session_state.get("ui_theme", "dark") == "light"
     is_card = level == "card"
     icon_size = 16 if is_card else 18
     font_size = "0.95rem" if is_card else "1.12rem"
     margin_bottom = "0.45rem" if is_card else "0.65rem"
+    title_color = "#0F172A" if is_light else "#F3F4F6"
+    sub_color = "#475569" if is_light else "#9CA3AF"
+    resolved_icon_color = icon_color or ("#0284C7" if is_light else "#38BDF8")
+
     safe_title = html.escape(title)
-    svg = get_svg_icon(icon_name, size=icon_size, color=icon_color)
+    svg = get_svg_icon(icon_name, size=icon_size, color=resolved_icon_color)
 
     subtitle_html = (
-        f'<div style="font-size:0.82rem;color:#9CA3AF;margin-top:0.15rem;">'
+        f'<div style="font-size:0.82rem;color:{sub_color};margin-top:0.15rem;">'
         f"{html.escape(subtitle)}</div>"
         if subtitle
         else ""
@@ -200,7 +208,7 @@ def section_header(
         <div style="margin-bottom:{margin_bottom};">
             <div style="display:flex;align-items:center;gap:0.5rem;
                         font-size:{font_size};font-weight:650;
-                        letter-spacing:-0.015em;color:#F3F4F6;line-height:1.3;">
+                        letter-spacing:-0.015em;color:{title_color};line-height:1.3;">
                 {svg}
                 <span>{safe_title}</span>
             </div>

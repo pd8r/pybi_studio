@@ -18,22 +18,23 @@ from core.exceptions import DatasetValidationError, PyBIError
 from core.viz_engine import build_chart, compute_kpi
 
 EXPORT_COLORWAY: list[str] = [
-    "#3B82F6",
-    "#06B6D4",
-    "#8B5CF6",
+    "#38BDF8",
+    "#F97316",
     "#10B981",
+    "#A855F7",
     "#F59E0B",
-    "#EC4899",
-    "#60A5FA",
+    "#F43F5E",
+    "#14B8A6",
+    "#EAB308",
 ]
 
 REPORT_CSS: str = """
 :root {
-  --bg: #090D16;
-  --surface: #111827;
-  --surface-alt: #161F32;
+  --bg: #0B0C0E;
+  --surface: #14161A;
+  --surface-alt: #1C1F26;
   --border: rgba(255, 255, 255, 0.08);
-  --accent: #3B82F6;
+  --accent: #38BDF8;
   --cyan: #38BDF8;
   --text: #F3F4F6;
   --muted: #9CA3AF;
@@ -57,7 +58,7 @@ body {
   padding: 22px 26px;
   border-radius: 12px;
   border: 1px solid var(--border);
-  background: linear-gradient(135deg, rgba(59,130,246,0.16), rgba(6,182,212,0.08) 55%, var(--surface));
+  background: linear-gradient(135deg, rgba(56,189,248,0.12), var(--surface) 58%, var(--surface));
   margin-bottom: 22px;
 }
 .title { margin: 0; font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
@@ -111,12 +112,15 @@ body {
 .kpi-sub { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
 .chart-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 .chart-card {
   min-width: 0;
   overflow: hidden;
+}
+.chart-card-full {
+  grid-column: 1 / -1;
 }
 .chart-container {
   width: 100%;
@@ -156,7 +160,7 @@ th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size
   display: flex;
   justify-content: space-between;
 }
-@media (max-width: 640px) {
+@media (max-width: 820px) {
   .chart-grid { grid-template-columns: 1fr; }
 }
 """
@@ -182,7 +186,7 @@ def _apply_high_contrast_trace_colors(fig: go.Figure) -> None:
                 insidetextorientation="radial",
                 textinfo="percent",
                 textfont={"color": "#F9FAFB"},
-                marker={"colors": EXPORT_COLORWAY, "line": {"color": "#111827", "width": 1.5}},
+                marker={"colors": EXPORT_COLORWAY, "line": {"color": "#14161A", "width": 1.5}},
             )
             continue
 
@@ -208,18 +212,18 @@ def _apply_high_contrast_trace_colors(fig: go.Figure) -> None:
                 trace.update(**updates)
 
 
-def _style_export_figure(fig: go.Figure) -> go.Figure:
+def _style_export_figure(fig: go.Figure, *, height: int = 360) -> go.Figure:
     """Apply high-contrast dark-mode styling and responsive sizing to exported Plotly figures."""
     has_pie = any(getattr(trace, "type", None) == "pie" for trace in fig.data)
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(17,24,39,0.55)",
+        plot_bgcolor="rgba(20,22,26,0.65)",
         colorway=EXPORT_COLORWAY,
         title={"text": ""},
         autosize=True,
         width=None,
-        height=380,
+        height=int(height),
         margin={"l": 44, "r": 20, "t": 20, "b": 42},
         font={
             "family": "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
@@ -350,14 +354,16 @@ def _render_charts_section(
     cards: list[str] = []
 
     for spec in charts:
+        card_class = "card chart-card chart-card-full" if spec.col_span == 2 else "card chart-card"
         try:
             fig, warnings = build_chart(filtered_df, spec, column_types)
-            styled = _style_export_figure(fig)
+            styled = _style_export_figure(fig, height=spec.height)
             include_js: bool | str = True if not plotlyjs_embedded else False
             chart_html = styled.to_html(
                 full_html=False,
                 include_plotlyjs=include_js,
                 default_width="100%",
+                default_height=f"{spec.height}px",
                 config={"responsive": True, "displayModeBar": True},
             )
             plotlyjs_embedded = True
@@ -370,7 +376,7 @@ def _render_charts_section(
             body = f'<div class="notice">Chart unavailable for current slice: {_esc(exc)}</div>'
 
         cards.append(
-            '<div class="card chart-card">'
+            f'<div class="{card_class}" data-col-span="{spec.col_span}" data-height="{spec.height}">'
             f'<h3 class="chart-title">{_esc(spec.title)}</h3>'
             f"{body}"
             "</div>"

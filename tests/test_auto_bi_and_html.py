@@ -147,9 +147,9 @@ class TestInteractiveHTMLExporter:
         html_text = html_bytes.decode("utf-8")
 
         assert "<!DOCTYPE html>" in html_text
-        assert "#090D16" in html_text
-        assert "#111827" in html_text
-        assert "#3B82F6" in html_text
+        assert "#0B0C0E" in html_text
+        assert "#14161A" in html_text
+        assert "#38BDF8" in html_text
         assert "Retail Executive Summary" in html_text
         assert "Executive Narrative" in html_text
         assert "Data Preparation Summary" in html_text

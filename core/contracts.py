@@ -167,6 +167,8 @@ class ChartSpec(BaseModel):
         nbins: Optional bin count for histograms.
         sort_by: Optional column or axis key used to sort results.
         ascending: Sort direction when `sort_by` is specified.
+        col_span: Grid column span in the 2-column dashboard canvas (`1` = Half, `2` = Full).
+        height: Rendered chart height in pixels (`260` to `640`, default `360`).
     """
 
     chart_id: str = Field(default_factory=_generate_id)
@@ -180,6 +182,8 @@ class ChartSpec(BaseModel):
     nbins: int | None = Field(default=None, ge=1, le=200)
     sort_by: str | None = None
     ascending: bool = True
+    col_span: Literal[1, 2] = 1
+    height: int = Field(default=360, ge=260, le=640)
 
 
 class MLConfig(BaseModel):

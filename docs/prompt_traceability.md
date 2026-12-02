@@ -21,6 +21,8 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-11` | Phase 11 | Live Real-Time Streaming Dashboard Mode & Z-Score Anomaly Radar (`@st.fragment`) | `core/stream_engine.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/components/icons.py`, `tests/test_stream_engine.py` |
 | `PROMPT-12` | Phase 12 | Leak-free AutoML hyperparameter tuning (`RandomizedSearchCV`) and model-agnostic Explainable AI (Permutation Importance + What-If Waterfall) | `core/contracts.py`, `core/ml_pipeline.py`, `core/xai_engine.py`, `ui/workspace_ml.py`, `ui/components/icons.py`, `tests/test_xai_and_automl.py` |
 | `PROMPT-13` | Phase 13 | Natural Language "Talk to Your Data" Copilot (contract-only bilingual offline parser + optional Gemini fallback) | `core/nl_copilot.py`, `ui/workspace_canvas.py`, `ui/state_manager.py`, `ui/components/filter_sidebar.py`, `ui/components/icons.py`, `tests/test_nl_copilot.py` |
+| `PROMPT-14` | Phase 14 | Interactive resizable & reorderable dashboard canvas with portable `col_span`/`height` layout persistence in JSON and HTML exports | `core/contracts.py`, `core/canvas_layout.py`, `core/html_exporter.py`, `ui/workspace_canvas.py`, `tests/test_canvas_layout.py` |
+| `PROMPT-15` | Phase 15 | Global Studio Settings modal (`@st.dialog`), multi-provider Copilot (Offline/NVIDIA/Gemini/Claude), Dark/Light theme, and 8-hue high-contrast chart palette | `.streamlit/config.toml`, `app.py`, `core/nl_copilot.py`, `core/html_exporter.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/components/chart_theme.py`, `ui/components/icons.py`, `tests/test_nl_copilot.py` |
 
 ---
 
@@ -438,6 +440,70 @@ This document records design decisions, architectural constraints, and edge-case
   - Executed `pytest -v` — **116 passed, 0 failed** across all 3 domain datasets; confirmed 0 Unicode emojis in `app.py`/`ui/`, 0 `streamlit` imports in `core/`, 0 `eval()`/`exec()` calls, and 0 `inplace=True` usages.
 - **Reflection:**
   - Pairing a deterministic bilingual offline parser with Pydantic contract validation gives users natural-language BI exploration with zero code-execution risk and zero internet dependency during live demos.
+### PROMPT-14: Interactive Resizable & Reorderable Dashboard Canvas with Portable Layout Persistence
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Add per-chart width (`col_span`), height (`height`), and reordering controls to `2. Visual Canvas` via a pure-Python grid packing engine (`core/canvas_layout.py`), persisting custom layouts across `.json` `ReportConfig` files and `.html` executive reports.
+- **Exact Prompt:**
+  > "Read GEMINI.md, core/contracts.py, core/persistence.py, core/html_exporter.py, ui/workspace_canvas.py, ui/components/chart_theme.py, and ui/components/icons.py before writing code. Strictly obey all rules in GEMINI.md (zero streamlit imports inside core/, zero inplace=True, zero hardcoded column names, and zero Unicode emojis in ui/—use Lucide SVGs and :material/...: icons only).
+  > Task — Phase 14 (Interactive Resizable & Reorderable Dashboard Canvas with Portable Layout Persistence):
+  > 1. Extend ChartSpec with Portable Layout Fields (core/contracts.py):
+  >   - Add backward-compatible layout fields to ChartSpec:
+  >     - col_span: Literal[1, 2] = 1 (1 = Half Width, 2 = Full Width in the 2-column dashboard grid).
+  >     - height: int = Field(default=360, ge=260, le=640) (chart height in pixels).
+  >   - Ensure older .json ReportConfig files without col_span or height still deserialize cleanly using these defaults.
+  > 2. Create Pure-Python Grid Packing Helper (core/viz_engine.py or core/canvas_layout.py):
+  >   - Add a small pure-Python helper pack_dashboard_rows(charts: list[ChartSpec]) -> list[list[tuple[int, ChartSpec]]] that packs pinned charts into visual rows preserving their exact order:
+  >     - Two consecutive col_span=1 charts share a 2-column row.
+  >     - Any col_span=2 chart occupies its own full-width row (flushing any preceding single half-width chart first).
+  >   - Add move_chart_in_list(charts: list[ChartSpec], index: int, direction: Literal[-1, 1]) -> list[ChartSpec] returning a new reordered list without mutating the input list in place.
+  > 3. Upgrade Pinned Dashboard Grid (ui/workspace_canvas.py):
+  >   - Refactor _render_pinned_dashboard(...) to render rows using pack_dashboard_rows(...):
+  >     - Full-width rows (col_span == 2) render across the full canvas width.
+  >     - Half-width rows (col_span == 1) render in st.columns(2, gap="medium").
+  >   - Add a compact, sleek Card Layout Toolbar in each pinned chart's header row (using native :material/...: icons with help=... tooltips, zero emojis):
+  >     - Move Earlier (:material/arrow_back:, disabled on index 0).
+  >     - Move Later (:material/arrow_forward:, disabled on last index).
+  >     - Toggle Width (:material/open_in_full: when Half Width → Full Width; :material/close_fullscreen: when Full Width → Half Width).
+  >     - Cycle Height (:material/height: cycling 300px → 360px → 480px, or Compact / Standard / Tall).
+  >     - Remove (:material/close:).
+  >   - Pass height=spec.height into style_figure_for_ui(fig, height=spec.height, show_title=False) so resizing updates the Plotly canvas immediately.
+  > 4. Sync Custom Canvas Layout into Interactive HTML Export (core/html_exporter.py):
+  >   - Update build_interactive_html_report(...) so each chart card in the exported .html report respects spec.col_span (applying a .chart-card-full { grid-column: 1 / -1; } CSS class when col_span == 2) and spec.height, ensuring the exported executive brief mirrors the user's custom canvas layout 1-to-1.
+  > 5. Unit & Integration Tests (tests/test_canvas_layout.py):
+  >   - Test pack_dashboard_rows (e.g., [1, 1, 2, 1] → [[1, 1], [2], [1]] and [1, 2, 1, 1] → [[1], [2], [1, 1]]), move_chart_in_list immutability and boundary guards, ChartSpec backward-compatible JSON deserialization without layout fields, round-trip ReportConfig persistence of custom col_span=2 and height=480, HTML export .chart-card-full / height reflection, and an AppTest UI smoke test in 2. Visual Canvas.
+  >   - Run pytest -v to confirm all 116 existing tests + all new Phase 14 tests pass.
+  >   - Verify zero Unicode emojis in app.py and ui/, zero streamlit imports in core/, and zero inplace=True occurrences. Summarize the results for PROMPT-14."
+- **Generated Output:**
+  - Extended `ChartSpec` in `core/contracts.py` with backward-compatible `col_span` (`1 | 2`) and `height` (`260–640`), created `core/canvas_layout.py` (`pack_dashboard_rows`, `move_chart_in_list`, `toggle_chart_width`, `cycle_chart_height`), upgraded `_render_pinned_dashboard` in `ui/workspace_canvas.py` with a 5-action Material icon toolbar, synced `.chart-card-full` and custom heights into `core/html_exporter.py`, and added 7 tests in `tests/test_canvas_layout.py`.
+- **Student Intervention & Debugging:**
+  - **Callback Refactor for Widget Stability:** During initial `AppTest` runs, mid-render `st.rerun()` calls on layout buttons caused stale widget-delta states when cards switched between 2-column and full-width rows. Refactored the card toolbar to use Streamlit `on_click` callbacks (`_cb_move_chart`, `_cb_toggle_width`, `_cb_cycle_height`, `_cb_remove_chart`) so layout state updates cleanly before rendering.
+- **Validation Evidence:**
+  - Executed `pytest -v` — **123 passed, 0 failed** across all phases; verified 0 Unicode emojis in `app.py`/`ui/`, 0 `streamlit` references in `core/`, and 0 `inplace=True` usages.
+- **Reflection:**
+  - Embedding layout geometry directly inside the Pydantic `ChartSpec` contract keeps custom dashboards portable across live sessions, saved `.json` reports, and exported `.html` briefs with zero external React grid dependencies.
+### PROMPT-15: Studio Settings Modal, Multi-Provider Copilot, Dark/Light Theme & High-Contrast Palette
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Move Copilot credentials into a global `@st.dialog("Studio Settings")` modal supporting Offline, NVIDIA NIM, Google Gemini, and Anthropic Claude, add Dark/Light theme switching, and upgrade all charts to a neutral obsidian/light backdrop with an 8-hue colorblind-friendly palette.
+- **Exact Prompt:**
+  > "Read `GEMINI.md`, `app.py`, `core/nl_copilot.py`, `core/html_exporter.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/components/chart_theme.py`, and `ui/components/icons.py` before writing code. Task — Phase 15 (Studio Settings Modal, Multi-Provider Copilot, Dark/Light Theme & High-Contrast Palette)..."
+  >
+  > **Follow-up Light Mode CSS Fix Prompt:**
+  > "Read app.py. Do NOT modify any files inside core/.
+  > Task — Phase 15 Light Mode CSS Fix (app.py):
+  > In _build_theme_css("light") inside app.py, add explicit Light Mode overrides for Streamlit 1.58 native widgets that still inherit dark backgrounds from .streamlit/config.toml:
+  > 1. Segmented Control (st.segmented_control): Style [data-testid="stSegmentedControl"], [data-baseweb="button-group"], and unselected button[kind="segmented_control"] with #FFFFFF / #F1F5F9 background, #334155 text, and 1px solid rgba(15, 23, 42, 0.12) border; style active/selected buttons (button[kind="segmented_controlActive"] / [aria-pressed="true"]) with #EFF6FF background, #1D4ED8 text, and #3B82F6 border.
+  > 2. Secondary Buttons (including the top-right Settings button): Style button[kind="secondary"] and [data-testid="stBaseButton-secondary"] with #FFFFFF background, #0F172A text/icon color, 1px solid rgba(15, 23, 42, 0.14) border, and #F1F5F9 hover background.
+  > 3. File Uploader Dropzone: Style [data-testid="stFileUploaderDropzone"] with #F8FAFC background, #475569 text, and 1px dashed rgba(15, 23, 42, 0.20) border, and its inner button with #FFFFFF background and #0F172A text.
+  > 4. Inputs, Selectboxes, Dialogs & Expanders: Ensure [data-baseweb="select"], [data-baseweb="input"], [data-testid="stDialog"], and [data-testid="stExpander"] also force light surfaces (#FFFFFF / #F8FAFC) and #0F172A text in Light Mode so no dark boxes remain anywhere.
+  > 5. Verify: Run pytest -v and confirm all 126 tests pass."
+- **Generated Output:**
+  - Extended `core/nl_copilot.py` with `"offline"`, `"nvidia"`, `"gemini"`, and `"claude"` schema-only adapters using `urllib.request`; added `@st.dialog("Studio Settings")` in `app.py` with persistent state in `ui/state_manager.py`; removed inline API settings from `ui/workspace_canvas.py`; updated `.streamlit/config.toml`, `ui/components/chart_theme.py`, and `core/html_exporter.py` to neutral obsidian dark / crisp light themes and an 8-hue palette (`#38BDF8`, `#F97316`, `#10B981`, `#A855F7`, `#F59E0B`, `#F43F5E`, `#14B8A6`, `#EAB308`); and added 3 test suites in `tests/test_nl_copilot.py`.
+- **Student Intervention & Debugging:**
+  - **Light Mode CSS Audit:** Inspected Light Mode live in the browser and caught dark-theme bleed from `.streamlit/config.toml` on the top-right Settings button, unselected `st.segmented_control` tabs, and the file uploader dropzone. Directed targeted Light Mode CSS overrides in `app.py` covering segmented controls, secondary/download buttons, dropzones, inputs, menus, dialogs, and expanders without touching `core/`.
+- **Validation Evidence:**
+  - Executed `pytest -v` — **126 passed, 0 failed**; verified 0 Unicode emojis in `app.py`/`ui/`, 0 `streamlit` imports in `core/`, 0 `eval()`/`exec()`, and 0 `inplace=True`.
+- **Reflection:**
+  - Decoupling global appearance and multi-provider AI settings into a top-level dialog keeps the analytics canvas clean while preserving user preferences across dataset switches.
 
 
 

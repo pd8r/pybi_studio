@@ -2,8 +2,9 @@
 
 Translates plain English or French analytical questions into strictly validated
 Pydantic `ChartSpec`, `KPISpec`, and `FilterSpec` contracts using a deterministic
-offline semantic parser by default, with optional NVIDIA NIM LLM enhancement and
-automatic offline fallback. Never executes generated code or mutates inputs.
+offline semantic parser by default, with optional multi-provider LLM enhancement
+(NVIDIA NIM, Google Gemini, Anthropic Claude) and automatic offline fallback.
+Never executes generated code or mutates inputs.
 """
 
 from __future__ import annotations
@@ -35,8 +36,30 @@ from core.viz_engine import build_chart
 
 ENGINE_OFFLINE: str = "Offline Semantic Engine"
 ENGINE_NVIDIA: str = "NVIDIA Nemotron Copilot"
+ENGINE_GEMINI: str = "Google Gemini Copilot"
+ENGINE_CLAUDE: str = "Anthropic Claude Copilot"
+
 NVIDIA_ENDPOINT: str = "https://integrate.api.nvidia.com/v1/chat/completions"
 NVIDIA_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+GEMINI_ENDPOINT_TEMPLATE: str = (
+    "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+)
+GEMINI_MODEL: str = "gemini-2.5-flash"
+CLAUDE_ENDPOINT: str = "https://api.anthropic.com/v1/messages"
+CLAUDE_MODEL: str = "claude-sonnet-4-20250514"
+
+PROVIDER_DEFAULT_MODELS: dict[str, str] = {
+    "offline": "",
+    "nvidia": NVIDIA_MODEL,
+    "gemini": GEMINI_MODEL,
+    "claude": CLAUDE_MODEL,
+}
+PROVIDER_DISPLAY_NAMES: dict[str, str] = {
+    "offline": "Offline Semantic Engine",
+    "nvidia": "NVIDIA NIM",
+    "gemini": "Google Gemini",
+    "claude": "Anthropic Claude",
+}
 
 _STOP_WORDS: set[str] = {
     "the", "and", "for", "with", "from", "that", "this", "show", "plot", "chart",
@@ -688,13 +711,12 @@ def _extract_json_payload(raw_text: str) -> dict[str, Any]:
     return parsed
 
 
-def _parse_with_nvidia_nim(
+def _build_llm_prompts(
     query: str,
     df: pd.DataFrame,
     column_types: dict[str, str],
-    api_key: str,
-) -> dict[str, Any]:
-    """Query NVIDIA NIM OpenAI-compatible chat endpoint for structured Pydantic specs."""
+) -> tuple[str, str]:
+    """Build compact schema-only system and user prompts (zero raw dataset rows)."""
     schema_info = _build_schema_summary(df, column_types)
     system_prompt = (
         "You translate analytics queries into strict JSON for PyBI Studio. "
@@ -706,8 +728,42 @@ def _parse_with_nvidia_nim(
         "operator (in|not_in|numeric_range|is_true|is_false), values, min_value, max_value."
     )
     user_prompt = f"Dataset schema (no raw rows): {json.dumps(schema_info)}\nUser query: {query}"
+    return system_prompt, user_prompt
+
+
+def _validate_llm_json(parsed: dict[str, Any], engine_name: str) -> dict[str, Any]:
+    """Validate structured LLM JSON strictly into Pydantic BI contracts."""
+    chart_raw = parsed.get("chart_spec")
+    kpi_raw = parsed.get("kpi_spec")
+    filters_raw = parsed.get("filters") or []
+
+    chart_spec = ChartSpec.model_validate(chart_raw) if isinstance(chart_raw, dict) else None
+    kpi_spec = KPISpec.model_validate(kpi_raw) if isinstance(kpi_raw, dict) else None
+    filters = [FilterSpec.model_validate(item) for item in filters_raw]
+    explanation = str(parsed.get("explanation") or f"Parsed query with {engine_name}.")
+
+    return {
+        "engine": engine_name,
+        "explanation": explanation,
+        "chart_spec": chart_spec,
+        "kpi_spec": kpi_spec,
+        "filters": filters,
+        "warnings": [],
+    }
+
+
+def _parse_with_nvidia_nim(
+    query: str,
+    df: pd.DataFrame,
+    column_types: dict[str, str],
+    api_key: str,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """Query NVIDIA NIM OpenAI-compatible chat endpoint for structured Pydantic specs."""
+    system_prompt, user_prompt = _build_llm_prompts(query, df, column_types)
+    chosen_model = (model or "").strip() or NVIDIA_MODEL
     payload = {
-        "model": NVIDIA_MODEL,
+        "model": chosen_model,
         "temperature": 0.0,
         "max_tokens": 1024,
         "stream": False,
@@ -732,25 +788,80 @@ def _parse_with_nvidia_nim(
     content = body["choices"][0]["message"]["content"]
     if not isinstance(content, str) or not content.strip():
         raise ValueError("NVIDIA NIM response returned empty message content.")
+    return _validate_llm_json(_extract_json_payload(content), ENGINE_NVIDIA)
 
-    parsed = _extract_json_payload(content)
-    chart_raw = parsed.get("chart_spec")
-    kpi_raw = parsed.get("kpi_spec")
-    filters_raw = parsed.get("filters") or []
 
-    chart_spec = ChartSpec.model_validate(chart_raw) if isinstance(chart_raw, dict) else None
-    kpi_spec = KPISpec.model_validate(kpi_raw) if isinstance(kpi_raw, dict) else None
-    filters = [FilterSpec.model_validate(item) for item in filters_raw]
-    explanation = str(parsed.get("explanation") or "Parsed query with NVIDIA Nemotron Copilot.")
-
-    return {
-        "engine": ENGINE_NVIDIA,
-        "explanation": explanation,
-        "chart_spec": chart_spec,
-        "kpi_spec": kpi_spec,
-        "filters": filters,
-        "warnings": [],
+def _parse_with_gemini(
+    query: str,
+    df: pd.DataFrame,
+    column_types: dict[str, str],
+    api_key: str,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """Query Google Gemini REST API using `x-goog-api-key` for structured Pydantic specs."""
+    system_prompt, user_prompt = _build_llm_prompts(query, df, column_types)
+    chosen_model = (model or "").strip() or GEMINI_MODEL
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0},
     }
+    req = urllib.request.Request(
+        GEMINI_ENDPOINT_TEMPLATE.format(model=chosen_model),
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "x-goog-api-key": api_key.strip(),
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+
+    text = body["candidates"][0]["content"]["parts"][0]["text"]
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Google Gemini response returned empty text.")
+    return _validate_llm_json(_extract_json_payload(text), ENGINE_GEMINI)
+
+
+def _parse_with_claude(
+    query: str,
+    df: pd.DataFrame,
+    column_types: dict[str, str],
+    api_key: str,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """Query Anthropic Messages API for structured Pydantic specs."""
+    system_prompt, user_prompt = _build_llm_prompts(query, df, column_types)
+    chosen_model = (model or "").strip() or CLAUDE_MODEL
+    payload = {
+        "model": chosen_model,
+        "max_tokens": 1024,
+        "temperature": 0.0,
+        "system": system_prompt,
+        "messages": [{"role": "user", "content": user_prompt}],
+    }
+    req = urllib.request.Request(
+        CLAUDE_ENDPOINT,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "x-api-key": api_key.strip(),
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+
+    blocks = body.get("content") or []
+    text_parts = [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+    combined = "\n".join(text_parts).strip()
+    if not combined:
+        raise ValueError("Anthropic Claude response returned empty text content.")
+    return _validate_llm_json(_extract_json_payload(combined), ENGINE_CLAUDE)
 
 
 def _validate_and_preview(
@@ -801,19 +912,24 @@ def parse_natural_language_query(
     df: pd.DataFrame,
     column_types: dict[str, str],
     api_key: str | None = None,
+    provider: str = "offline",
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Translate a natural-language query into pre-validated BI specs and preview figure.
 
-    Uses the deterministic Offline Semantic Engine by default. When `api_key` is
-    supplied, queries NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`) for
-    structured JSON matching Pydantic schemas and falls back seamlessly to the
-    Offline Semantic Engine on any network, HTTP, timeout, or schema error.
+    Uses the deterministic Offline Semantic Engine when `provider == "offline"`.
+    When `provider` is `"nvidia"`, `"gemini"`, or `"claude"` and an `api_key` is
+    supplied, queries the chosen provider with schema-only metadata (zero raw rows),
+    validates strictly through Pydantic, and falls back seamlessly to the Offline
+    Semantic Engine on any network, HTTP, timeout, or schema error.
 
     Args:
         query: Plain English or French user analytical prompt.
         df: Active Pandas DataFrame (never mutated).
         column_types: Mapping of column names to detected logical types.
-        api_key: Optional NVIDIA API key (`build.nvidia.com`) enabling online LLM mode.
+        api_key: Optional provider API key enabling online LLM mode.
+        provider: Copilot provider (`"offline"`, `"nvidia"`, `"gemini"`, `"claude"`).
+        model: Optional custom model override for the active online provider.
 
     Returns:
         Dictionary with keys `engine`, `explanation`, `chart_spec`, `kpi_spec`,
@@ -848,33 +964,51 @@ def parse_natural_language_query(
             "warnings": ["Cannot build chart on an empty DataFrame."],
         }
 
+    norm_provider = str(provider or "offline").strip().lower()
+    provider_dispatch = {
+        "nvidia": ("NVIDIA NIM", _parse_with_nvidia_nim),
+        "gemini": ("Google Gemini", _parse_with_gemini),
+        "claude": ("Anthropic Claude", _parse_with_claude),
+    }
+
     fallback_warnings: list[str] = []
-    if api_key and api_key.strip():
-        try:
-            llm_parsed = _parse_with_nvidia_nim(cleaned_query, df, column_types, api_key)
-            validated = _validate_and_preview(llm_parsed, df, column_types)
-            if validated["chart_spec"] is not None or validated["filters"]:
-                return validated
+    if norm_provider in provider_dispatch:
+        provider_label, parser_fn = provider_dispatch[norm_provider]
+        if not api_key or not api_key.strip():
             fallback_warnings.append(
-                "NVIDIA Nemotron returned no actionable chart or filter; "
+                f"No API key configured for {provider_label} in Studio Settings; "
                 "fell back to Offline Semantic Engine."
             )
-        except (
-            urllib.error.HTTPError,
-            urllib.error.URLError,
-            TimeoutError,
-            OSError,
-            KeyError,
-            IndexError,
-            TypeError,
-            ValueError,
-            ValidationError,
-            PyBIError,
-        ) as exc:
-            fallback_warnings.append(
-                f"NVIDIA NIM request unavailable ({type(exc).__name__}); "
-                "fell back to Offline Semantic Engine."
-            )
+        else:
+            try:
+                llm_parsed = parser_fn(cleaned_query, df, column_types, api_key, model=model)
+                validated = _validate_and_preview(llm_parsed, df, column_types)
+                if validated["chart_spec"] is not None or validated["filters"]:
+                    return validated
+                fallback_warnings.append(
+                    f"{provider_label} returned no actionable chart or filter; "
+                    "fell back to Offline Semantic Engine."
+                )
+            except (
+                urllib.error.HTTPError,
+                urllib.error.URLError,
+                TimeoutError,
+                OSError,
+                KeyError,
+                IndexError,
+                TypeError,
+                ValueError,
+                ValidationError,
+                PyBIError,
+            ) as exc:
+                fallback_warnings.append(
+                    f"{provider_label} request unavailable ({type(exc).__name__}); "
+                    "fell back to Offline Semantic Engine."
+                )
+    elif norm_provider != "offline":
+        fallback_warnings.append(
+            f"Unknown Copilot provider '{provider}'; fell back to Offline Semantic Engine."
+        )
 
     offline_parsed = _parse_offline(cleaned_query, df, column_types)
     offline_parsed["warnings"] = fallback_warnings + list(offline_parsed.get("warnings", []))

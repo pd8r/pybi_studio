@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pandas as pd
 import streamlit as st
 
 from core.auto_bi import generate_auto_dashboard, generate_smart_narrative
+from core.canvas_layout import (
+    cycle_chart_height,
+    move_chart_in_list,
+    pack_dashboard_rows,
+    toggle_chart_width,
+)
 from core.contracts import (
     AggregationType,
     ChartSpec,
@@ -17,7 +25,11 @@ from core.contracts import (
 from core.exceptions import PyBIError
 from core.filter_engine import apply_filters
 from core.nl_copilot import (
+    ENGINE_CLAUDE,
+    ENGINE_GEMINI,
     ENGINE_NVIDIA,
+    PROVIDER_DEFAULT_MODELS,
+    PROVIDER_DISPLAY_NAMES,
     get_suggested_prompts,
     parse_natural_language_query,
 )
@@ -232,18 +244,25 @@ def _render_copilot_result(
 ) -> None:
     """Render parsed Copilot engine badge, explanation, chart preview, and action buttons."""
     engine = str(result.get("engine", "Offline Semantic Engine"))
-    is_nvidia = engine == ENGINE_NVIDIA
-    badge_color = "#34D399" if is_nvidia else "#60A5FA"
-    badge_bg = "rgba(16,185,129,0.14)" if is_nvidia else "rgba(59,130,246,0.14)"
-    badge_border = "rgba(16,185,129,0.38)" if is_nvidia else "rgba(59,130,246,0.38)"
-    badge_icon = get_svg_icon("sparkles" if is_nvidia else "cpu", size=13, color=badge_color)
+    is_light = st.session_state.get("ui_theme", "dark") == "light"
+    badge_styles = {
+        ENGINE_NVIDIA: ("#10B981", "rgba(16,185,129,0.14)", "rgba(16,185,129,0.38)", "sparkles"),
+        ENGINE_GEMINI: ("#38BDF8", "rgba(56,189,248,0.14)", "rgba(56,189,248,0.38)", "sparkles"),
+        ENGINE_CLAUDE: ("#F97316", "rgba(249,115,22,0.14)", "rgba(249,115,22,0.38)", "sparkles"),
+    }
+    badge_color, badge_bg, badge_border, icon_key = badge_styles.get(
+        engine,
+        ("#0284C7" if is_light else "#38BDF8", "rgba(56,189,248,0.12)", "rgba(56,189,248,0.32)", "cpu"),
+    )
+    badge_text_color = "#0F172A" if is_light else "#E5E7EB"
+    badge_icon = get_svg_icon(icon_key, size=13, color=badge_color)
 
     st.markdown(
         f"""
         <div style="display:inline-flex;align-items:center;gap:0.4rem;
                     padding:0.25rem 0.7rem;border-radius:999px;margin:0.25rem 0 0.45rem;
                     border:1px solid {badge_border};background:{badge_bg};
-                    color:#E5E7EB;font-size:0.78rem;font-weight:600;">
+                    color:{badge_text_color};font-size:0.78rem;font-weight:600;">
             {badge_icon}
             <span>{engine}</span>
         </div>
@@ -324,20 +343,13 @@ def _render_copilot_card(
             key="copilot_ask_btn",
         )
 
-        with st.expander("Engine Settings", icon=":material/tune:", expanded=False):
-            st.caption(
-                "Offline Semantic Engine is active by default (zero external dependencies, "
-                "zero data leaves your machine). Optionally enter an NVIDIA NIM API key "
-                "(`nvidia/nemotron-3.5-super-vl-120b-a12b`) for schema-only LLM parsing "
-                "with automatic offline fallback."
-            )
-            api_key = st.text_input(
-                "Optional NVIDIA API Key (build.nvidia.com)",
-                type="password",
-                placeholder="Paste NVIDIA NIM API key (nvapi-...)",
-                help="Only column names, logical types, and sample categorical labels are sent — never raw dataset rows.",
-                key="copilot_nvidia_api_key",
-            )
+        provider = str(st.session_state.get("copilot_provider", "offline"))
+        api_key = str(st.session_state.get("copilot_api_key", ""))
+        custom_model = str(st.session_state.get("copilot_model", ""))
+        provider_label = PROVIDER_DISPLAY_NAMES.get(provider, provider)
+        active_model = custom_model or PROVIDER_DEFAULT_MODELS.get(provider, "")
+        model_suffix = f" (`{active_model}`)" if active_model else ""
+        st.caption(f"Active engine: **{provider_label}**{model_suffix} · Configure in Studio Settings")
 
         suggestions = get_suggested_prompts(cleaned_df, column_types)
         triggered_query: str | None = None
@@ -360,7 +372,12 @@ def _render_copilot_card(
             st.session_state["copilot_query"] = triggered_query
             try:
                 st.session_state["copilot_last_result"] = parse_natural_language_query(
-                    triggered_query, target_df, column_types, api_key=api_key or None
+                    triggered_query,
+                    target_df,
+                    column_types,
+                    api_key=api_key or None,
+                    provider=provider,
+                    model=custom_model or None,
                 )
             except PyBIError as exc:
                 st.error(f"Copilot error: {exc}", icon=":material/warning:")
@@ -369,7 +386,12 @@ def _render_copilot_card(
             st.session_state["copilot_query"] = query_text
             try:
                 st.session_state["copilot_last_result"] = parse_natural_language_query(
-                    query_text, target_df, column_types, api_key=api_key or None
+                    query_text,
+                    target_df,
+                    column_types,
+                    api_key=api_key or None,
+                    provider=provider,
+                    model=custom_model or None,
                 )
             except PyBIError as exc:
                 st.error(f"Copilot error: {exc}", icon=":material/warning:")
@@ -380,11 +402,121 @@ def _render_copilot_card(
             _render_copilot_result(last_result, cleaned_df)
 
 
+def _height_preset_label(height: int) -> str:
+    """Return a compact human-readable height label for toolbar tooltips."""
+    if height <= 320:
+        return f"Compact ({height}px)"
+    if height <= 410:
+        return f"Standard ({height}px)"
+    return f"Tall ({height}px)"
+
+
+def _cb_move_chart(idx: int, direction: Literal[-1, 1]) -> None:
+    """Callback to reorder a pinned chart prior to the next render pass."""
+    charts: list[ChartSpec] = st.session_state.get("charts", [])
+    st.session_state["charts"] = move_chart_in_list(charts, idx, direction)
+    sync_session_contract()
+
+
+def _cb_toggle_width(idx: int) -> None:
+    """Callback to toggle a pinned chart between Half (1) and Full (2) width."""
+    charts: list[ChartSpec] = st.session_state.get("charts", [])
+    st.session_state["charts"] = toggle_chart_width(charts, idx)
+    sync_session_contract()
+
+
+def _cb_cycle_height(idx: int) -> None:
+    """Callback to cycle a pinned chart's height preset."""
+    charts: list[ChartSpec] = st.session_state.get("charts", [])
+    st.session_state["charts"] = cycle_chart_height(charts, idx)
+    sync_session_contract()
+
+
+def _cb_remove_chart(chart_id: str) -> None:
+    """Callback to remove a pinned chart by its identifier."""
+    charts: list[ChartSpec] = st.session_state.get("charts", [])
+    st.session_state["charts"] = [c for c in charts if c.chart_id != chart_id]
+    sync_session_contract()
+
+
+def _render_pinned_chart_card(
+    filtered_df: pd.DataFrame,
+    column_types: dict[str, str],
+    charts: list[ChartSpec],
+    idx: int,
+    spec: ChartSpec,
+) -> None:
+    """Render a single pinned dashboard card with interactive layout controls."""
+    is_full = spec.col_span == 2
+    col_ratios = [5.4, 0.6, 0.6, 0.6, 0.6, 0.6] if is_full else [3.2, 0.72, 0.72, 0.72, 0.72, 0.72]
+
+    with st.container(border=True):
+        h_title, b_prev, b_next, b_width, b_height, b_close = st.columns(
+            col_ratios, gap="small", vertical_alignment="center"
+        )
+        h_title.markdown(f"**{spec.title}**")
+
+        b_prev.button(
+            "",
+            icon=":material/arrow_back:",
+            key=f"move_prev_{spec.chart_id}",
+            help="Move chart earlier",
+            disabled=(idx == 0),
+            on_click=_cb_move_chart,
+            args=(idx, -1),
+        )
+        b_next.button(
+            "",
+            icon=":material/arrow_forward:",
+            key=f"move_next_{spec.chart_id}",
+            help="Move chart later",
+            disabled=(idx == len(charts) - 1),
+            on_click=_cb_move_chart,
+            args=(idx, 1),
+        )
+        b_width.button(
+            "",
+            icon=":material/close_fullscreen:" if is_full else ":material/open_in_full:",
+            key=f"toggle_width_{spec.chart_id}",
+            help="Switch to Half Width" if is_full else "Expand to Full Width",
+            on_click=_cb_toggle_width,
+            args=(idx,),
+        )
+        b_height.button(
+            "",
+            icon=":material/height:",
+            key=f"cycle_height_{spec.chart_id}",
+            help=f"Cycle height — {_height_preset_label(spec.height)}",
+            on_click=_cb_cycle_height,
+            args=(idx,),
+        )
+        b_close.button(
+            "",
+            icon=":material/close:",
+            key=f"unpin_{spec.chart_id}",
+            help="Remove chart",
+            on_click=_cb_remove_chart,
+            args=(spec.chart_id,),
+        )
+
+        try:
+            fig, warnings = build_chart(filtered_df, spec, column_types)
+            for warn in warnings:
+                st.info(warn, icon=":material/info:")
+            st.plotly_chart(
+                style_figure_for_ui(fig, height=spec.height, show_title=False),
+                width="stretch",
+                key=f"dash_chart_{spec.chart_id}",
+            )
+        except PyBIError as exc:
+            st.warning(f"Unable to render chart: {exc}", icon=":material/warning:")
+
+
 def _render_pinned_dashboard(
     filtered_df: pd.DataFrame,
     column_types: dict[str, str],
 ) -> None:
-    """Render all pinned charts in a responsive 2-column grid."""
+    """Render all pinned charts in a resizable, reorderable 2-column canvas grid."""
     charts: list[ChartSpec] = st.session_state.get("charts", [])
     if not charts:
         st.info("Pin charts from the left control pane to assemble your multi-chart dashboard.")
@@ -393,37 +525,18 @@ def _render_pinned_dashboard(
     section_header(
         "layout_grid",
         f"Dashboard Grid ({len(charts)} Pinned Chart{'s' if len(charts) != 1 else ''})",
+        subtitle="Use each card's toolbar to reorder, toggle Full/Half width, or resize height.",
     )
-    for start in range(0, len(charts), 2):
-        pair = charts[start : start + 2]
-        cols = st.columns(len(pair))
-        for col_box, spec in zip(cols, pair):
-            with col_box:
-                with st.container(border=True):
-                    h1, h2 = st.columns([5, 1])
-                    h1.markdown(f"**{spec.title}**")
-                    if h2.button(
-                        "",
-                        icon=":material/close:",
-                        key=f"unpin_{spec.chart_id}",
-                        help="Remove chart",
-                    ):
-                        st.session_state["charts"] = [
-                            c for c in charts if c.chart_id != spec.chart_id
-                        ]
-                        sync_session_contract()
-                        st.rerun()
-                    try:
-                        fig, warnings = build_chart(filtered_df, spec, column_types)
-                        for warn in warnings:
-                            st.info(warn, icon=":material/info:")
-                        st.plotly_chart(
-                            style_figure_for_ui(fig, height=340, show_title=False),
-                            width="stretch",
-                            key=f"dash_chart_{spec.chart_id}",
-                        )
-                    except PyBIError as exc:
-                        st.warning(f"Unable to render chart: {exc}", icon=":material/warning:")
+    rows = pack_dashboard_rows(charts)
+    for row in rows:
+        if len(row) == 1 and row[0][1].col_span == 2:
+            idx, spec = row[0]
+            _render_pinned_chart_card(filtered_df, column_types, charts, idx, spec)
+        else:
+            cols = st.columns(2, gap="medium")
+            for col_box, (idx, spec) in zip(cols, row):
+                with col_box:
+                    _render_pinned_chart_card(filtered_df, column_types, charts, idx, spec)
 
 
 def _render_stream_viewport_body(
@@ -499,13 +612,15 @@ def _render_stream_viewport_body(
             icon=":material/warning:",
         )
     else:
-        status_icon = get_svg_icon("activity", size=14, color="#34D399")
+        is_light = st.session_state.get("ui_theme", "dark") == "light"
+        nom_color = "#065F46" if is_light else "#A7F3D0"
+        status_icon = get_svg_icon("activity", size=14, color="#10B981")
         st.markdown(
             f"""
             <div style="display:inline-flex;align-items:center;gap:0.45rem;
                         padding:0.35rem 0.85rem;border-radius:999px;margin:0.25rem 0 0.65rem;
                         border:1px solid rgba(16,185,129,0.35);
-                        background:rgba(16,185,129,0.12);color:#A7F3D0;
+                        background:rgba(16,185,129,0.12);color:{nom_color};
                         font-size:0.82rem;font-weight:600;">
                 {status_icon}
                 <span>Telemetry Nominal &middot; Latest value within +/-{z_threshold:.1f} sigma bounds</span>
