@@ -2,7 +2,7 @@
 
 Translates plain English or French analytical questions into strictly validated
 Pydantic `ChartSpec`, `KPISpec`, and `FilterSpec` contracts using a deterministic
-offline semantic parser by default, with optional Gemini REST API enhancement and
+offline semantic parser by default, with optional NVIDIA NIM LLM enhancement and
 automatic offline fallback. Never executes generated code or mutates inputs.
 """
 
@@ -34,11 +34,9 @@ from core.filter_engine import apply_filters
 from core.viz_engine import build_chart
 
 ENGINE_OFFLINE: str = "Offline Semantic Engine"
-ENGINE_GEMINI: str = "Gemini Copilot"
-GEMINI_ENDPOINT: str = (
-    "https://generativelanguage.googleapis.com/v1beta/models/"
-    "gemini-2.0-flash:generateContent"
-)
+ENGINE_NVIDIA: str = "NVIDIA Nemotron Copilot"
+NVIDIA_ENDPOINT: str = "https://integrate.api.nvidia.com/v1/chat/completions"
+NVIDIA_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 _STOP_WORDS: set[str] = {
     "the", "and", "for", "with", "from", "that", "this", "show", "plot", "chart",
@@ -669,40 +667,73 @@ def _build_schema_summary(df: pd.DataFrame, column_types: dict[str, str]) -> dic
     return summary
 
 
-def _parse_with_gemini(
+def _extract_json_payload(raw_text: str) -> dict[str, Any]:
+    """Strip reasoning blocks (`<think>...</think>`) and markdown fences before JSON parsing."""
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
+    fence_match = re.search(r"```(?:json)?\s*(.*?)\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start == -1 or end == -1 or end <= start:
+            raise ValueError("LLM response did not contain a valid JSON object.")
+        parsed = json.loads(cleaned[start : end + 1])
+
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM JSON response must be a top-level object.")
+    return parsed
+
+
+def _parse_with_nvidia_nim(
     query: str,
     df: pd.DataFrame,
     column_types: dict[str, str],
     api_key: str,
 ) -> dict[str, Any]:
-    """Query Gemini REST API for structured Pydantic specs (never arbitrary code)."""
+    """Query NVIDIA NIM OpenAI-compatible chat endpoint for structured Pydantic specs."""
     schema_info = _build_schema_summary(df, column_types)
-    prompt = (
+    system_prompt = (
         "You translate analytics queries into strict JSON for PyBI Studio. "
-        "Return ONLY valid JSON with keys: explanation (str), chart_spec (object or null), "
-        "kpi_spec (object or null), filters (list of objects). "
+        "Return ONLY valid JSON (no prose, no code) with keys: explanation (str), "
+        "chart_spec (object or null), kpi_spec (object or null), filters (list of objects). "
         "chart_spec keys: title, chart_type (bar|line|scatter|histogram|box|pie|heatmap|area), "
         "x_col, y_col, color_col, aggregation (none|sum|mean|median|min|max|count|nunique), top_n. "
         "filters item keys: column, logical_type (numeric|categorical|datetime|boolean), "
-        "operator (in|not_in|numeric_range|is_true|is_false), values, min_value, max_value. "
-        f"Schema: {json.dumps(schema_info)}\nUser query: {query}"
+        "operator (in|not_in|numeric_range|is_true|is_false), values, min_value, max_value."
     )
+    user_prompt = f"Dataset schema (no raw rows): {json.dumps(schema_info)}\nUser query: {query}"
     payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+        "model": NVIDIA_MODEL,
+        "temperature": 0.0,
+        "max_tokens": 1024,
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
     }
     req = urllib.request.Request(
-        f"{GEMINI_ENDPOINT}?key={api_key.strip()}",
+        NVIDIA_ENDPOINT,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {api_key.strip()}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=12) as resp:
+    with urllib.request.urlopen(req, timeout=20) as resp:
         body = json.loads(resp.read().decode("utf-8"))
 
-    text = body["candidates"][0]["content"]["parts"][0]["text"]
-    parsed = json.loads(text)
+    content = body["choices"][0]["message"]["content"]
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("NVIDIA NIM response returned empty message content.")
 
+    parsed = _extract_json_payload(content)
     chart_raw = parsed.get("chart_spec")
     kpi_raw = parsed.get("kpi_spec")
     filters_raw = parsed.get("filters") or []
@@ -710,10 +741,10 @@ def _parse_with_gemini(
     chart_spec = ChartSpec.model_validate(chart_raw) if isinstance(chart_raw, dict) else None
     kpi_spec = KPISpec.model_validate(kpi_raw) if isinstance(kpi_raw, dict) else None
     filters = [FilterSpec.model_validate(item) for item in filters_raw]
-    explanation = str(parsed.get("explanation") or "Parsed query with Gemini Copilot.")
+    explanation = str(parsed.get("explanation") or "Parsed query with NVIDIA Nemotron Copilot.")
 
     return {
-        "engine": ENGINE_GEMINI,
+        "engine": ENGINE_NVIDIA,
         "explanation": explanation,
         "chart_spec": chart_spec,
         "kpi_spec": kpi_spec,
@@ -774,14 +805,15 @@ def parse_natural_language_query(
     """Translate a natural-language query into pre-validated BI specs and preview figure.
 
     Uses the deterministic Offline Semantic Engine by default. When `api_key` is
-    supplied, queries Gemini for structured JSON matching Pydantic schemas and falls
-    back seamlessly to the Offline Semantic Engine on any network or schema error.
+    supplied, queries NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`) for
+    structured JSON matching Pydantic schemas and falls back seamlessly to the
+    Offline Semantic Engine on any network, HTTP, timeout, or schema error.
 
     Args:
         query: Plain English or French user analytical prompt.
         df: Active Pandas DataFrame (never mutated).
         column_types: Mapping of column names to detected logical types.
-        api_key: Optional Gemini API key enabling online LLM mode.
+        api_key: Optional NVIDIA API key (`build.nvidia.com`) enabling online LLM mode.
 
     Returns:
         Dictionary with keys `engine`, `explanation`, `chart_spec`, `kpi_spec`,
@@ -819,25 +851,29 @@ def parse_natural_language_query(
     fallback_warnings: list[str] = []
     if api_key and api_key.strip():
         try:
-            llm_parsed = _parse_with_gemini(cleaned_query, df, column_types, api_key)
+            llm_parsed = _parse_with_nvidia_nim(cleaned_query, df, column_types, api_key)
             validated = _validate_and_preview(llm_parsed, df, column_types)
             if validated["chart_spec"] is not None or validated["filters"]:
                 return validated
             fallback_warnings.append(
-                "Gemini returned no actionable chart or filter; fell back to Offline Semantic Engine."
+                "NVIDIA Nemotron returned no actionable chart or filter; "
+                "fell back to Offline Semantic Engine."
             )
         except (
+            urllib.error.HTTPError,
             urllib.error.URLError,
             TimeoutError,
             OSError,
             KeyError,
             IndexError,
+            TypeError,
             ValueError,
             ValidationError,
             PyBIError,
         ) as exc:
             fallback_warnings.append(
-                f"Gemini request unavailable ({type(exc).__name__}); fell back to Offline Semantic Engine."
+                f"NVIDIA NIM request unavailable ({type(exc).__name__}); "
+                "fell back to Offline Semantic Engine."
             )
 
     offline_parsed = _parse_offline(cleaned_query, df, column_types)

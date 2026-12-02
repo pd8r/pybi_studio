@@ -433,6 +433,7 @@ This document records design decisions, architectural constraints, and edge-case
   - Created `core/nl_copilot.py` (`get_suggested_prompts`, `parse_natural_language_query`), wired the Copilot card, suggested-prompt pills, preview chart, and Pin/Apply Filter actions into `ui/workspace_canvas.py`, synchronized `not_in`/`is_true`/`is_false` filters in `ui/components/filter_sidebar.py`, and added 11 tests in `tests/test_nl_copilot.py`.
 - **Student Intervention & Debugging:**
   - **Contract-Only Safety & Fallback Verification:** Enforced zero `eval()`/`exec()` execution by translating queries strictly into Pydantic `ChartSpec`/`KPISpec`/`FilterSpec` objects pre-validated against `apply_filters` and `build_chart`; verified live in the browser that an API `HTTPError` triggers a clean fallback to the Offline Semantic Engine without breaking chart generation.
+  - **Online Backend Upgrade (NVIDIA NIM):** Replaced the optional Gemini REST call with NVIDIA NIM's OpenAI-compatible Chat Completions endpoint (`nvidia/nemotron-3.5-super-vl-120b-a12b`) using standard `urllib.request`, added `_extract_json_payload()` to strip `<think>...</think>` blocks and markdown fences before Pydantic validation, and verified live scatter-plot generation alongside automatic fallback to the Offline Semantic Engine.
 - **Validation Evidence:**
   - Executed `pytest -v` — **116 passed, 0 failed** across all 3 domain datasets; confirmed 0 Unicode emojis in `app.py`/`ui/`, 0 `streamlit` imports in `core/`, 0 `eval()`/`exec()` calls, and 0 `inplace=True` usages.
 - **Reflection:**

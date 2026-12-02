@@ -17,7 +17,7 @@ from core.contracts import (
 from core.exceptions import PyBIError
 from core.filter_engine import apply_filters
 from core.nl_copilot import (
-    ENGINE_GEMINI,
+    ENGINE_NVIDIA,
     get_suggested_prompts,
     parse_natural_language_query,
 )
@@ -232,11 +232,11 @@ def _render_copilot_result(
 ) -> None:
     """Render parsed Copilot engine badge, explanation, chart preview, and action buttons."""
     engine = str(result.get("engine", "Offline Semantic Engine"))
-    is_gemini = engine == ENGINE_GEMINI
-    badge_color = "#A78BFA" if is_gemini else "#60A5FA"
-    badge_bg = "rgba(139,92,246,0.14)" if is_gemini else "rgba(59,130,246,0.14)"
-    badge_border = "rgba(139,92,246,0.38)" if is_gemini else "rgba(59,130,246,0.38)"
-    badge_icon = get_svg_icon("sparkles" if is_gemini else "cpu", size=13, color=badge_color)
+    is_nvidia = engine == ENGINE_NVIDIA
+    badge_color = "#34D399" if is_nvidia else "#60A5FA"
+    badge_bg = "rgba(16,185,129,0.14)" if is_nvidia else "rgba(59,130,246,0.14)"
+    badge_border = "rgba(16,185,129,0.38)" if is_nvidia else "rgba(59,130,246,0.38)"
+    badge_icon = get_svg_icon("sparkles" if is_nvidia else "cpu", size=13, color=badge_color)
 
     st.markdown(
         f"""
@@ -327,13 +327,16 @@ def _render_copilot_card(
         with st.expander("Engine Settings", icon=":material/tune:", expanded=False):
             st.caption(
                 "Offline Semantic Engine is active by default (zero external dependencies, "
-                "zero data leaves your machine). Optionally enter a Gemini API key for LLM parsing."
+                "zero data leaves your machine). Optionally enter an NVIDIA NIM API key "
+                "(`nvidia/nemotron-3.5-super-vl-120b-a12b`) for schema-only LLM parsing "
+                "with automatic offline fallback."
             )
             api_key = st.text_input(
-                "Optional Gemini API Key",
+                "Optional NVIDIA API Key (build.nvidia.com)",
                 type="password",
-                placeholder="Paste Gemini API key (optional)",
-                key="copilot_gemini_api_key",
+                placeholder="Paste NVIDIA NIM API key (nvapi-...)",
+                help="Only column names, logical types, and sample categorical labels are sent — never raw dataset rows.",
+                key="copilot_nvidia_api_key",
             )
 
         suggestions = get_suggested_prompts(cleaned_df, column_types)

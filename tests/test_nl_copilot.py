@@ -17,8 +17,10 @@ from streamlit.testing.v1 import AppTest
 from core.contracts import ChartSpec, FilterSpec, KPISpec
 from core.data_manager import detect_column_types, load_dataset
 from core.nl_copilot import (
-    ENGINE_GEMINI,
+    ENGINE_NVIDIA,
     ENGINE_OFFLINE,
+    NVIDIA_ENDPOINT,
+    NVIDIA_MODEL,
     get_suggested_prompts,
     parse_natural_language_query,
 )
@@ -242,7 +244,7 @@ class TestOfflineSemanticParser:
         assert res_zero["preview_figure"] is None
         assert any("0 rows" in w for w in res_zero["warnings"])
 
-    def test_optional_gemini_mode_and_graceful_offline_fallback(
+    def test_optional_nvidia_nim_mode_and_graceful_offline_fallback(
         self,
         sample_dataset_paths: dict[str, Path],
         monkeypatch: pytest.MonkeyPatch,
@@ -250,52 +252,74 @@ class TestOfflineSemanticParser:
         df = load_dataset(sample_dataset_paths["retail"], "retail_sales.csv")
         col_types = detect_column_types(df)
 
-        # 1. Network failure falls back seamlessly to Offline Semantic Engine
-        def _fail_urlopen(*args: Any, **kwargs: Any) -> Any:
+        # 1. HTTPError (e.g. invalid API key / rate limit) falls back cleanly to Offline Semantic Engine
+        def _fail_http(*args: Any, **kwargs: Any) -> Any:
+            raise urllib.error.HTTPError(
+                url=NVIDIA_ENDPOINT,
+                code=401,
+                msg="Unauthorized",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=io.BytesIO(b'{"error": "invalid api key"}'),
+            )
+
+        monkeypatch.setattr(urllib.request, "urlopen", _fail_http)
+        res_http_fb = parse_natural_language_query(
+            "Bar chart of total_revenue by region", df, col_types, api_key="nvapi-invalid"
+        )
+        assert res_http_fb["engine"] == ENGINE_OFFLINE
+        assert isinstance(res_http_fb["preview_figure"], go.Figure)
+        assert any("httperror" in w.lower() and "fell back" in w.lower() for w in res_http_fb["warnings"])
+
+        # 2. URLError falls back seamlessly to Offline Semantic Engine
+        def _fail_url(*args: Any, **kwargs: Any) -> Any:
             raise urllib.error.URLError("simulated offline network")
 
-        monkeypatch.setattr(urllib.request, "urlopen", _fail_urlopen)
-        res_fb = parse_natural_language_query(
-            "Bar chart of total_revenue by region", df, col_types, api_key="fake-key"
+        monkeypatch.setattr(urllib.request, "urlopen", _fail_url)
+        res_url_fb = parse_natural_language_query(
+            "Bar chart of total_revenue by region", df, col_types, api_key="nvapi-offline"
         )
-        assert res_fb["engine"] == ENGINE_OFFLINE
-        assert isinstance(res_fb["preview_figure"], go.Figure)
-        assert any("fell back" in w.lower() for w in res_fb["warnings"])
+        assert res_url_fb["engine"] == ENGINE_OFFLINE
+        assert isinstance(res_url_fb["preview_figure"], go.Figure)
+        assert any("fell back" in w.lower() for w in res_url_fb["warnings"])
 
-        # 2. Valid Gemini structured JSON response validates through Pydantic
-        gemini_payload = {
-            "candidates": [
+        # 3. Valid NVIDIA NIM response with <think> reasoning block + ```json``` fences
+        structured_json = json.dumps(
+            {
+                "explanation": "Revenue breakdown by category filtered to East.",
+                "chart_spec": {
+                    "title": "Total Revenue by Category",
+                    "chart_type": "bar",
+                    "x_col": "category",
+                    "y_col": "total_revenue",
+                    "aggregation": "sum",
+                },
+                "kpi_spec": None,
+                "filters": [
+                    {
+                        "column": "region",
+                        "logical_type": "categorical",
+                        "operator": "in",
+                        "values": ["East"],
+                    }
+                ],
+            }
+        )
+        nim_payload = {
+            "choices": [
                 {
-                    "content": {
-                        "parts": [
-                            {
-                                "text": json.dumps(
-                                    {
-                                        "explanation": "Revenue breakdown by region for East.",
-                                        "chart_spec": {
-                                            "title": "Total Revenue by Category",
-                                            "chart_type": "bar",
-                                            "x_col": "category",
-                                            "y_col": "total_revenue",
-                                            "aggregation": "sum",
-                                        },
-                                        "kpi_spec": None,
-                                        "filters": [
-                                            {
-                                                "column": "region",
-                                                "logical_type": "categorical",
-                                                "operator": "in",
-                                                "values": ["East"],
-                                            }
-                                        ],
-                                    }
-                                )
-                            }
-                        ]
+                    "message": {
+                        "role": "assistant",
+                        "content": (
+                            "<think>Analyzing schema: category is categorical, "
+                            "total_revenue is numeric, region includes East.</think>\n"
+                            f"```json\n{structured_json}\n```"
+                        ),
                     }
                 }
             ]
         }
+
+        captured: dict[str, Any] = {}
 
         class _MockResp:
             def __enter__(self) -> _MockResp:
@@ -305,13 +329,27 @@ class TestOfflineSemanticParser:
                 return None
 
             def read(self) -> bytes:
-                return json.dumps(gemini_payload).encode("utf-8")
+                return json.dumps(nim_payload).encode("utf-8")
 
-        monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: _MockResp())
+        def _mock_urlopen(req: urllib.request.Request, timeout: int = 20) -> _MockResp:
+            captured["url"] = req.full_url
+            captured["auth"] = req.get_header("Authorization")
+            captured["content_type"] = req.get_header("Content-type")
+            captured["body"] = json.loads((req.data or b"{}").decode("utf-8"))
+            return _MockResp()
+
+        monkeypatch.setattr(urllib.request, "urlopen", _mock_urlopen)
         res_ok = parse_natural_language_query(
-            "Revenue by category for East", df, col_types, api_key="valid-mock-key"
+            "Revenue by category for East", df, col_types, api_key="nvapi-valid-mock"
         )
-        assert res_ok["engine"] == ENGINE_GEMINI
+        assert captured["url"] == NVIDIA_ENDPOINT
+        assert captured["auth"] == "Bearer nvapi-valid-mock"
+        assert captured["content_type"] == "application/json"
+        assert captured["body"]["model"] == NVIDIA_MODEL
+        assert captured["body"]["temperature"] == 0.0
+        assert captured["body"]["max_tokens"] == 1024
+        assert captured["body"]["stream"] is False
+        assert res_ok["engine"] == ENGINE_NVIDIA
         assert isinstance(res_ok["chart_spec"], ChartSpec)
         assert len(res_ok["filters"]) == 1
         assert isinstance(res_ok["filters"][0], FilterSpec)
