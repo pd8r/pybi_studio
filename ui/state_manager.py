@@ -59,6 +59,7 @@ def init_session_state() -> None:
         "copilot_query": "",
         "copilot_last_result": None,
         "ui_theme": "dark",
+        "ui_lang": "en",
         "copilot_provider": "offline",
         "copilot_api_key": "",
         "copilot_model": "",

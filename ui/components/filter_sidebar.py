@@ -12,6 +12,7 @@ from core.exceptions import PyBIError
 from core.filter_engine import apply_filters, get_filter_bounds
 from core.persistence import export_dataframe_csv
 from ui.components.icons import section_header
+from ui.i18n import t
 from ui.state_manager import sync_session_contract
 
 
@@ -36,7 +37,7 @@ def _render_discrete_filter(
     """Render multiselect filter for categorical or boolean columns."""
     options = meta.get("options", [])
     if not options:
-        st.caption(f"`{col_name}`: no non-missing values")
+        st.caption(t("sidebar_no_non_missing", col=col_name))
         return None
 
     widget_key = f"filter_widget_cat_{col_name}"
@@ -57,7 +58,7 @@ def _render_discrete_filter(
         label=col_name,
         options=options,
         key=widget_key,
-        placeholder="All values",
+        placeholder=t("sidebar_all_values"),
     )
     if selected and len(selected) < len(options):
         return FilterSpec(
@@ -78,10 +79,10 @@ def _render_numeric_filter(
     min_v = meta.get("min")
     max_v = meta.get("max")
     if min_v is None or max_v is None:
-        st.caption(f"`{col_name}`: all missing values")
+        st.caption(t("sidebar_all_missing", col=col_name))
         return None
     if min_v >= max_v:
-        st.caption(f"`{col_name}`: constant ({min_v:.4g})")
+        st.caption(t("sidebar_constant_val", col=col_name, val=f"{min_v:.4g}"))
         return None
 
     widget_key = f"filter_widget_num_{col_name}"
@@ -118,13 +119,13 @@ def _render_datetime_filter(
     min_iso = meta.get("min_date")
     max_iso = meta.get("max_date")
     if not min_iso or not max_iso:
-        st.caption(f"`{col_name}`: no parseable dates")
+        st.caption(t("sidebar_no_dates", col=col_name))
         return None
 
     min_d = pd.Timestamp(min_iso).date()
     max_d = pd.Timestamp(max_iso).date()
     if min_d >= max_d:
-        st.caption(f"`{col_name}`: single date ({min_d.isoformat()})")
+        st.caption(t("sidebar_single_date", col=col_name, date=min_d.isoformat()))
         return None
 
     widget_key = f"filter_widget_dt_{col_name}"
@@ -168,15 +169,15 @@ def render_filter_sidebar(
         Filtered DataFrame stored in `st.session_state["filtered_df"]`.
     """
     with st.sidebar:
-        section_header("sliders", "Dynamic Slicers")
-        if st.button("Reset Filters", width="stretch", icon=":material/restart_alt:"):
+        section_header("sliders", t("sidebar_title"))
+        if st.button(t("sidebar_reset_btn"), width="stretch", icon=":material/restart_alt:"):
             _reset_filter_widgets()
             st.rerun()
 
         try:
             bounds = get_filter_bounds(cleaned_df, column_types)
         except PyBIError as exc:
-            st.error(f"Could not inspect filter bounds: {exc}")
+            st.error(t("sidebar_bounds_error", error=exc))
             st.session_state["filtered_df"] = cleaned_df.copy()
             return cleaned_df.copy()
 
@@ -201,7 +202,7 @@ def render_filter_sidebar(
         try:
             filtered_df = apply_filters(cleaned_df, active_filters)
         except PyBIError as exc:
-            st.error(f"Filter error: {exc}")
+            st.error(t("sidebar_filter_error", error=exc))
             filtered_df = cleaned_df.copy()
 
         st.session_state["filtered_df"] = filtered_df
@@ -209,13 +210,13 @@ def render_filter_sidebar(
 
         st.divider()
         st.metric(
-            label="Matching Records",
+            label=t("sidebar_matching_records"),
             value=f"{len(filtered_df):,} / {len(cleaned_df):,}",
         )
         try:
             csv_bytes = export_dataframe_csv(filtered_df)
             st.download_button(
-                label="Download Filtered CSV",
+                label=t("sidebar_download_csv"),
                 data=csv_bytes,
                 file_name="filtered_data.csv",
                 mime="text/csv",

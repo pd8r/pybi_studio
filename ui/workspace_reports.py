@@ -19,6 +19,7 @@ from core.persistence import (
     validate_report_compatibility,
 )
 from ui.components.icons import section_header
+from ui.i18n import t
 from ui.state_manager import recompute_pipeline_state, sync_session_contract
 
 
@@ -32,9 +33,9 @@ def _swap_items(items: list[Any], idx_a: int, idx_b: int) -> list[Any]:
 def _render_kpi_manager() -> None:
     """Allow renaming, reordering, and deleting configured KPIs."""
     kpis: list[KPISpec] = st.session_state.get("kpis", [])
-    st.markdown("**Configured KPI Cards**")
+    st.markdown(f"**{t('reports_kpis_heading')}**")
     if not kpis:
-        st.caption("No KPI cards configured yet.")
+        st.caption(t("reports_no_kpis"))
         return
 
     for idx, kpi in enumerate(kpis):
@@ -50,15 +51,15 @@ def _render_kpi_manager() -> None:
             st.session_state["kpis"] = kpis
             sync_session_contract()
         c_meta.caption(f"`{kpi.aggregation}` of `{kpi.column}`")
-        if c_up.button("", icon=":material/arrow_upward:", key=f"kpi_up_{kpi.kpi_id}", disabled=idx == 0, help="Move up"):
+        if c_up.button("", icon=":material/arrow_upward:", key=f"kpi_up_{kpi.kpi_id}", disabled=idx == 0, help=t("reports_move_up")):
             st.session_state["kpis"] = _swap_items(kpis, idx, idx - 1)
             sync_session_contract()
             st.rerun()
-        if c_dn.button("", icon=":material/arrow_downward:", key=f"kpi_dn_{kpi.kpi_id}", disabled=idx == len(kpis) - 1, help="Move down"):
+        if c_dn.button("", icon=":material/arrow_downward:", key=f"kpi_dn_{kpi.kpi_id}", disabled=idx == len(kpis) - 1, help=t("reports_move_down")):
             st.session_state["kpis"] = _swap_items(kpis, idx, idx + 1)
             sync_session_contract()
             st.rerun()
-        if c_del.button("", icon=":material/delete:", key=f"kpi_del_{kpi.kpi_id}", help="Delete KPI"):
+        if c_del.button("", icon=":material/delete:", key=f"kpi_del_{kpi.kpi_id}", help=t("reports_delete_kpi")):
             st.session_state["kpis"] = [k for k in kpis if k.kpi_id != kpi.kpi_id]
             sync_session_contract()
             st.rerun()
@@ -67,9 +68,9 @@ def _render_kpi_manager() -> None:
 def _render_chart_manager() -> None:
     """Allow renaming, reordering, and deleting configured charts."""
     charts: list[ChartSpec] = st.session_state.get("charts", [])
-    st.markdown("**Configured Dashboard Charts**")
+    st.markdown(f"**{t('reports_charts_heading')}**")
     if not charts:
-        st.caption("No pinned charts configured yet.")
+        st.caption(t("reports_no_charts"))
         return
 
     for idx, chart in enumerate(charts):
@@ -85,15 +86,15 @@ def _render_chart_manager() -> None:
             st.session_state["charts"] = charts
             sync_session_contract()
         c_meta.caption(f"`{chart.chart_type}` · x=`{chart.x_col}` · y=`{chart.y_col}`")
-        if c_up.button("", icon=":material/arrow_upward:", key=f"ch_up_{chart.chart_id}", disabled=idx == 0, help="Move up"):
+        if c_up.button("", icon=":material/arrow_upward:", key=f"ch_up_{chart.chart_id}", disabled=idx == 0, help=t("reports_move_up")):
             st.session_state["charts"] = _swap_items(charts, idx, idx - 1)
             sync_session_contract()
             st.rerun()
-        if c_dn.button("", icon=":material/arrow_downward:", key=f"ch_dn_{chart.chart_id}", disabled=idx == len(charts) - 1, help="Move down"):
+        if c_dn.button("", icon=":material/arrow_downward:", key=f"ch_dn_{chart.chart_id}", disabled=idx == len(charts) - 1, help=t("reports_move_down")):
             st.session_state["charts"] = _swap_items(charts, idx, idx + 1)
             sync_session_contract()
             st.rerun()
-        if c_del.button("", icon=":material/delete:", key=f"ch_del_{chart.chart_id}", help="Delete chart"):
+        if c_del.button("", icon=":material/delete:", key=f"ch_del_{chart.chart_id}", help=t("reports_delete_chart")):
             st.session_state["charts"] = [c for c in charts if c.chart_id != chart.chart_id]
             sync_session_contract()
             st.rerun()
@@ -126,10 +127,10 @@ def _render_export_section(
     column_types: dict[str, str],
 ) -> None:
     """Render portable JSON ReportConfig, interactive HTML report, and filtered CSV exports."""
-    section_header("upload", "Export Executive Report (HTML / JSON) & Filtered Data")
+    section_header("upload", t("reports_export_title"))
     c_name, c_author = st.columns(2)
-    report_name = c_name.text_input("Report Title", value="PyBI Executive Report", key="rep_name_in")
-    author = c_author.text_input("Author / Notes", value="PyBI Studio User", key="rep_author_in")
+    report_name = c_name.text_input(t("reports_title_input"), value="PyBI Executive Report", key="rep_name_in")
+    author = c_author.text_input(t("reports_author_input"), value="PyBI Studio User", key="rep_author_in")
 
     cleaned_title = report_name.strip() or "PyBI Executive Report"
     dataset_name = st.session_state.get("dataset_name") or "dataset"
@@ -174,7 +175,7 @@ def _render_export_section(
 
         c_dl1, c_dl2, c_dl3 = st.columns(3)
         c_dl1.download_button(
-            label="Download Interactive HTML Report (.html)",
+            label=t("reports_dl_html"),
             icon=":material/article:",
             data=html_bytes,
             file_name="pybi_executive_report.html",
@@ -183,7 +184,7 @@ def _render_export_section(
             type="secondary",
         )
         c_dl2.download_button(
-            label="Download Portable Report (.json)",
+            label=t("reports_dl_json"),
             icon=":material/download:",
             data=json_str.encode("utf-8"),
             file_name="pybi_report_config.json",
@@ -192,7 +193,7 @@ def _render_export_section(
             type="secondary",
         )
         c_dl3.download_button(
-            label="Download Filtered Dataset (.csv)",
+            label=t("reports_dl_csv"),
             icon=":material/download:",
             data=export_dataframe_csv(export_target),
             file_name="filtered_report_data.csv",
@@ -201,12 +202,12 @@ def _render_export_section(
             type="secondary",
         )
         with st.expander(
-            "Preview Serialized JSON (Zero Embedded Row Data)",
+            t("reports_preview_json"),
             icon=":material/data_object:",
         ):
             st.code(json_str, language="json")
     except PyBIError as exc:
-        st.error(f"Export error: {exc}")
+        st.error(t("reports_export_error", error=exc))
 
 
 def _render_import_section(
@@ -214,9 +215,9 @@ def _render_import_section(
     column_types: dict[str, str],
 ) -> None:
     """Upload a JSON ReportConfig, run compatibility checks, and apply valid items."""
-    section_header("download", "Reload & Validate JSON Report Config")
+    section_header("download", t("reports_import_title"))
     uploaded_json = st.file_uploader(
-        "Upload a saved `pybi_report_config.json`",
+        t("reports_upload_json"),
         type=["json"],
         key="rep_json_uploader",
     )
@@ -227,32 +228,32 @@ def _render_import_section(
         report = deserialize_report_config(uploaded_json.getvalue())
         diag = validate_report_compatibility(report, cleaned_df, column_types)
     except PyBIError as exc:
-        st.error(f"Invalid report configuration: {exc}")
+        st.error(t("reports_invalid_json", error=exc))
         return
 
     if diag["is_compatible"]:
         st.success(
-            f"Report '{report.report_name}' is 100% compatible with the active dataset.",
+            t("reports_compatible_ok", name=report.report_name),
             icon=":material/check_circle:",
         )
     else:
         st.warning(
-            f"Report '{report.report_name}' has schema mismatches. Partial recovery is available.",
+            t("reports_compatible_partial", name=report.report_name),
             icon=":material/warning:",
         )
 
     c1, c2, c3 = st.columns(3)
-    c1.metric("Recoverable KPIs", f"{len(diag['valid_kpis'])} / {len(report.kpis)}")
-    c2.metric("Recoverable Charts", f"{len(diag['valid_charts'])} / {len(report.charts)}")
-    c3.metric("Missing Columns", f"{len(diag['missing_columns'])}")
+    c1.metric(t("reports_rec_kpis"), f"{len(diag['valid_kpis'])} / {len(report.kpis)}")
+    c2.metric(t("reports_rec_charts"), f"{len(diag['valid_charts'])} / {len(report.charts)}")
+    c3.metric(t("reports_missing_cols"), f"{len(diag['missing_columns'])}")
 
     if diag["missing_columns"]:
-        st.error(f"Missing columns: {diag['missing_columns']}")
+        st.error(f"{t('reports_missing_cols')}: {diag['missing_columns']}")
     if diag["type_mismatches"]:
         st.dataframe(pd.DataFrame(diag["type_mismatches"]), width="stretch", hide_index=True)
     if diag["warnings"]:
         with st.expander(
-            f"Diagnostic Details ({len(diag['warnings'])})",
+            t("reports_diag_expander", count=len(diag["warnings"])),
             expanded=True,
             icon=":material/list_alt:",
         ):
@@ -260,7 +261,7 @@ def _render_import_section(
                 st.caption(f"• {warn}")
 
     if st.button(
-        "Apply Compatible Items to Active Session",
+        t("reports_apply_btn"),
         icon=":material/check_circle:",
         type="primary",
     ):
@@ -275,7 +276,7 @@ def _render_import_section(
         msgs = recompute_pipeline_state()
         for msg in msgs:
             st.warning(msg)
-        st.success("Applied compatible report items. Switch to **2. Visual Canvas** to view them.")
+        st.success(t("reports_apply_success"))
 
 
 def render_reports_workspace() -> None:
@@ -284,10 +285,10 @@ def render_reports_workspace() -> None:
     filtered_df: pd.DataFrame | None = st.session_state.get("filtered_df")
     column_types: dict[str, str] = st.session_state.get("column_types", {})
     if cleaned_df is None:
-        st.info("Load a dataset in **1. Data & Prep** first to build or reload portable reports.")
+        st.info(t("reports_empty_dataset"))
         return
 
-    section_header("folder_kanban", "Manage Dashboard Items")
+    section_header("folder_kanban", t("reports_manage_title"))
     c_left, c_right = st.columns(2)
     with c_left:
         with st.container(border=True):

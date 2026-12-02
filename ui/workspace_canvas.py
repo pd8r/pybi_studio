@@ -44,6 +44,7 @@ from ui.components.chart_theme import style_figure_for_ui
 from ui.components.filter_sidebar import render_filter_sidebar
 from ui.components.icons import get_svg_icon, section_header
 from ui.components.kpi_cards import render_kpi_cards
+from ui.i18n import t
 from ui.state_manager import sync_session_contract
 
 KPI_AGGS: tuple[KPIAggregationType, ...] = (
@@ -84,33 +85,31 @@ def _render_builder_panel(
 ) -> ChartSpec:
     """Render compact left-pane Chart & KPI builders organized under tabs."""
     with st.container(border=True):
-        section_header("sliders", "Studio Controls", level="card")
-        tab_chart, tab_kpi = st.tabs(
-            [":material/bar_chart: Add Chart", ":material/monitoring: Add KPI"]
-        )
+        section_header("sliders", t("canvas_controls_title"), level="card")
+        tab_chart, tab_kpi = st.tabs([t("canvas_tab_chart"), t("canvas_tab_kpi")])
 
         with tab_chart:
-            chart_type = st.selectbox("Chart Type", options=list(CHART_TYPES), key="viz_type")
+            chart_type = st.selectbox(t("canvas_chart_type"), options=list(CHART_TYPES), key="viz_type")
             none_opt = ["(None)"] + columns
             x_choice = st.selectbox(
-                "X / Category Axis",
+                t("canvas_x_axis"),
                 options=none_opt if chart_type == "heatmap" else columns,
                 key="viz_x",
             )
-            y_choice = st.selectbox("Y / Value Axis", options=none_opt, key="viz_y")
-            color_choice = st.selectbox("Color / Group", options=none_opt, key="viz_color")
-            agg = st.selectbox("Aggregation", options=list(CHART_AGGS), index=1, key="viz_agg")
+            y_choice = st.selectbox(t("canvas_y_axis"), options=none_opt, key="viz_y")
+            color_choice = st.selectbox(t("canvas_color_group"), options=none_opt, key="viz_color")
+            agg = st.selectbox(t("canvas_aggregation"), options=list(CHART_AGGS), index=1, key="viz_agg")
             default_title = f"{chart_type.title()}: {x_choice}" + (
                 f" vs {y_choice}" if y_choice != "(None)" else ""
             )
-            title = st.text_input("Chart Title", value=default_title, key="viz_title")
+            title = st.text_input(t("canvas_chart_title"), value=default_title, key="viz_title")
 
             c_bins, c_topn = st.columns(2)
             nbins = c_bins.number_input(
-                "Bins (Hist)", min_value=5, max_value=100, value=20, key="viz_bins"
+                t("canvas_bins"), min_value=5, max_value=100, value=20, key="viz_bins"
             )
             top_n_val = c_topn.number_input(
-                "Top N (0=All)", min_value=0, max_value=100, value=0, key="viz_topn"
+                t("canvas_top_n"), min_value=0, max_value=100, value=0, key="viz_topn"
             )
 
             draft_spec = ChartSpec(
@@ -132,7 +131,7 @@ def _render_builder_panel(
                 can_pin = False
 
             if st.button(
-                "Pin Chart to Dashboard",
+                t("canvas_pin_chart_btn"),
                 icon=":material/push_pin:",
                 type="primary",
                 width="stretch",
@@ -141,20 +140,20 @@ def _render_builder_panel(
                 pinned = [*st.session_state.get("charts", []), draft_spec]
                 st.session_state["charts"] = pinned
                 sync_session_contract()
-                st.success(f"Pinned '{draft_spec.title}' to dashboard.")
+                st.success(t("canvas_pinned_success", title=draft_spec.title))
                 st.rerun()
 
         with tab_kpi:
-            kpi_col = st.selectbox("Column", options=columns, key="kpi_builder_col")
-            kpi_agg = st.selectbox("Aggregation", options=list(KPI_AGGS), key="kpi_builder_agg")
+            kpi_col = st.selectbox(t("data_col_label"), options=columns, key="kpi_builder_col")
+            kpi_agg = st.selectbox(t("canvas_aggregation"), options=list(KPI_AGGS), key="kpi_builder_agg")
             default_kpi_title = f"{kpi_agg.title()} of {kpi_col}"
-            kpi_title = st.text_input("Card Title", value=default_kpi_title, key="kpi_builder_title")
+            kpi_title = st.text_input(t("canvas_kpi_title_input"), value=default_kpi_title, key="kpi_builder_title")
             c_pre, c_suf = st.columns(2)
-            prefix = c_pre.text_input("Prefix", value="", key="kpi_builder_prefix")
-            suffix = c_suf.text_input("Suffix", value="", key="kpi_builder_suffix")
+            prefix = c_pre.text_input(t("canvas_kpi_prefix"), value="", key="kpi_builder_prefix")
+            suffix = c_suf.text_input(t("canvas_kpi_suffix"), value="", key="kpi_builder_suffix")
 
             if st.button(
-                "Add KPI Card",
+                t("canvas_add_kpi_btn"),
                 icon=":material/add:",
                 type="primary",
                 width="stretch",
@@ -172,7 +171,7 @@ def _render_builder_panel(
                     sync_session_contract()
                     st.rerun()
                 except ValueError as exc:
-                    st.error(f"Invalid KPI configuration: {exc}")
+                    st.error(t("canvas_invalid_kpi", error=exc))
 
     return draft_spec
 
@@ -184,7 +183,7 @@ def _render_live_preview(
 ) -> None:
     """Render live preview card for the currently configured ChartSpec."""
     with st.container(border=True):
-        section_header("bar_chart", "Live Chart Preview", level="card")
+        section_header("bar_chart", t("canvas_live_preview_title"), level="card")
         try:
             fig, warnings = build_chart(filtered_df, draft_spec, column_types)
             for warn in warnings:
@@ -195,7 +194,7 @@ def _render_live_preview(
                 key="viz_live_preview",
             )
         except PyBIError as exc:
-            st.warning(f"Chart compatibility notice: {exc}", icon=":material/warning:")
+            st.warning(t("canvas_chart_compat_notice", error=exc), icon=":material/warning:")
 
 
 def _render_smart_narrative_card(
@@ -206,11 +205,11 @@ def _render_smart_narrative_card(
     try:
         bullets = generate_smart_narrative(filtered_df, column_types)
     except PyBIError as exc:
-        st.warning(f"Narrative unavailable: {exc}", icon=":material/warning:")
+        st.warning(t("canvas_narrative_unavail", error=exc), icon=":material/warning:")
         return
 
     with st.container(border=True):
-        section_header("sparkles", "Executive Narrative", level="card")
+        section_header("sparkles", t("canvas_narrative_title"), level="card")
         st.markdown("\n".join(f"- {bullet}" for bullet in bullets))
 
 
@@ -287,7 +286,7 @@ def _render_copilot_result(
     if chart_spec is not None or parsed_filters:
         a1, a2, _ = st.columns([1.4, 1.4, 1.2])
         if chart_spec is not None and a1.button(
-            "Pin Chart to Dashboard",
+            t("canvas_pin_chart_btn"),
             icon=":material/push_pin:",
             type="primary",
             width="stretch",
@@ -299,7 +298,7 @@ def _render_copilot_result(
             st.rerun()
 
         if parsed_filters and a2.button(
-            f"Apply Parsed Filters ({len(parsed_filters)})",
+            t("canvas_copilot_apply_filters", count=len(parsed_filters)),
             icon=":material/filter_alt:",
             width="stretch",
             key="copilot_apply_filters_btn",
@@ -317,8 +316,8 @@ def _render_copilot_card(
     with st.container(border=True):
         section_header(
             "message_square",
-            "Talk to Your Data Copilot",
-            subtitle="Ask in plain English or French to generate charts and filters",
+            t("canvas_copilot_title"),
+            subtitle=t("canvas_copilot_subtitle"),
             level="card",
         )
 
@@ -329,14 +328,14 @@ def _render_copilot_card(
 
         q_col, btn_col = st.columns([3.6, 1.2], vertical_alignment="bottom")
         query_text = q_col.text_input(
-            "Ask a question about your dataset",
+            t("canvas_copilot_title"),
             value=st.session_state.get("copilot_query", ""),
-            placeholder="e.g., Bar chart of average metric by category, trend over time, or top 5 groups...",
+            placeholder=t("canvas_copilot_placeholder"),
             key="copilot_query_input",
             label_visibility="collapsed",
         )
         ask_clicked = btn_col.button(
-            "Ask Copilot",
+            t("canvas_copilot_ask_btn"),
             icon=":material/auto_awesome:",
             type="primary",
             width="stretch",
@@ -349,12 +348,14 @@ def _render_copilot_card(
         provider_label = PROVIDER_DISPLAY_NAMES.get(provider, provider)
         active_model = custom_model or PROVIDER_DEFAULT_MODELS.get(provider, "")
         model_suffix = f" (`{active_model}`)" if active_model else ""
-        st.caption(f"Active engine: **{provider_label}**{model_suffix} · Configure in Studio Settings")
+        st.caption(
+            t("canvas_copilot_active_engine", provider=provider_label, model_suffix=model_suffix)
+        )
 
         suggestions = get_suggested_prompts(cleaned_df, column_types)
         triggered_query: str | None = None
         if suggestions:
-            st.caption("Suggested prompts")
+            st.caption(t("canvas_copilot_suggestions"))
             for start in range(0, len(suggestions), 2):
                 pair = suggestions[start : start + 2]
                 p_cols = st.columns(len(pair))
@@ -380,7 +381,7 @@ def _render_copilot_card(
                     model=custom_model or None,
                 )
             except PyBIError as exc:
-                st.error(f"Copilot error: {exc}", icon=":material/warning:")
+                st.error(t("canvas_copilot_error", error=exc), icon=":material/warning:")
             st.rerun()
         elif ask_clicked:
             st.session_state["copilot_query"] = query_text
@@ -394,7 +395,7 @@ def _render_copilot_card(
                     model=custom_model or None,
                 )
             except PyBIError as exc:
-                st.error(f"Copilot error: {exc}", icon=":material/warning:")
+                st.error(t("canvas_copilot_error", error=exc), icon=":material/warning:")
 
         last_result = st.session_state.get("copilot_last_result")
         if last_result is not None:
@@ -460,7 +461,7 @@ def _render_pinned_chart_card(
             "",
             icon=":material/arrow_back:",
             key=f"move_prev_{spec.chart_id}",
-            help="Move chart earlier",
+            help=t("canvas_move_earlier"),
             disabled=(idx == 0),
             on_click=_cb_move_chart,
             args=(idx, -1),
@@ -469,7 +470,7 @@ def _render_pinned_chart_card(
             "",
             icon=":material/arrow_forward:",
             key=f"move_next_{spec.chart_id}",
-            help="Move chart later",
+            help=t("canvas_move_later"),
             disabled=(idx == len(charts) - 1),
             on_click=_cb_move_chart,
             args=(idx, 1),
@@ -478,7 +479,7 @@ def _render_pinned_chart_card(
             "",
             icon=":material/close_fullscreen:" if is_full else ":material/open_in_full:",
             key=f"toggle_width_{spec.chart_id}",
-            help="Switch to Half Width" if is_full else "Expand to Full Width",
+            help=t("canvas_half_width") if is_full else t("canvas_full_width"),
             on_click=_cb_toggle_width,
             args=(idx,),
         )
@@ -486,7 +487,7 @@ def _render_pinned_chart_card(
             "",
             icon=":material/height:",
             key=f"cycle_height_{spec.chart_id}",
-            help=f"Cycle height — {_height_preset_label(spec.height)}",
+            help=t("canvas_cycle_height", label=_height_preset_label(spec.height)),
             on_click=_cb_cycle_height,
             args=(idx,),
         )
@@ -494,7 +495,7 @@ def _render_pinned_chart_card(
             "",
             icon=":material/close:",
             key=f"unpin_{spec.chart_id}",
-            help="Remove chart",
+            help=t("canvas_remove_chart"),
             on_click=_cb_remove_chart,
             args=(spec.chart_id,),
         )
@@ -509,7 +510,7 @@ def _render_pinned_chart_card(
                 key=f"dash_chart_{spec.chart_id}",
             )
         except PyBIError as exc:
-            st.warning(f"Unable to render chart: {exc}", icon=":material/warning:")
+            st.warning(t("canvas_render_error", error=exc), icon=":material/warning:")
 
 
 def _render_pinned_dashboard(
@@ -519,13 +520,14 @@ def _render_pinned_dashboard(
     """Render all pinned charts in a resizable, reorderable 2-column canvas grid."""
     charts: list[ChartSpec] = st.session_state.get("charts", [])
     if not charts:
-        st.info("Pin charts from the left control pane to assemble your multi-chart dashboard.")
+        st.info(t("canvas_grid_empty"))
         return
 
+    noun = t("canvas_chart_singular") if len(charts) == 1 else t("canvas_chart_plural")
     section_header(
         "layout_grid",
-        f"Dashboard Grid ({len(charts)} Pinned Chart{'s' if len(charts) != 1 else ''})",
-        subtitle="Use each card's toolbar to reorder, toggle Full/Half width, or resize height.",
+        t("canvas_grid_title", count=len(charts), noun=noun),
+        subtitle=t("canvas_grid_subtitle"),
     )
     rows = pack_dashboard_rows(charts)
     for row in rows:
@@ -575,7 +577,7 @@ def _render_stream_viewport_body(
     with k1:
         with st.container(border=True):
             st.metric(
-                label="Latest Value",
+                label=t("stream_latest_val"),
                 value=f"{latest_val:,.2f}" if latest_val is not None else "N/A",
                 delta=f"z = {latest_z:+.2f}" if latest_z is not None else "warming up",
                 delta_color="inverse" if anom["latest_is_anomaly"] else "off",
@@ -583,7 +585,7 @@ def _render_stream_viewport_body(
     with k2:
         with st.container(border=True):
             st.metric(
-                label="Window Mean",
+                label=t("stream_win_mean"),
                 value=f"{win_mean:,.2f}" if win_mean is not None else "N/A",
                 delta=f"std {win_std:,.2f}" if win_std is not None else "n/a",
                 delta_color="off",
@@ -591,7 +593,7 @@ def _render_stream_viewport_body(
     with k3:
         with st.container(border=True):
             st.metric(
-                label="Stream Progress",
+                label=t("stream_progress"),
                 value=f"{cursor:,} / {total_rows:,}",
                 delta=f"{progress_pct:.0f}%",
                 delta_color="off",
@@ -599,7 +601,7 @@ def _render_stream_viewport_body(
     with k4:
         with st.container(border=True):
             st.metric(
-                label="Detected Anomalies",
+                label=t("stream_anomalies"),
                 value=f"{anom['anomaly_count']:,}",
                 delta="Spike Alert" if anom["latest_is_anomaly"] else "Nominal",
                 delta_color="inverse" if anom["latest_is_anomaly"] else "off",
@@ -623,23 +625,20 @@ def _render_stream_viewport_body(
                         background:rgba(16,185,129,0.12);color:{nom_color};
                         font-size:0.82rem;font-weight:600;">
                 {status_icon}
-                <span>Telemetry Nominal &middot; Latest value within +/-{z_threshold:.1f} sigma bounds</span>
+                <span>{t("stream_nominal_pill", z=f"{z_threshold:.1f}")}</span>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
     if reached_end or (cursor >= total_rows and not st.session_state.get("stream_running", False)):
-        st.info(
-            "Stream playback reached the end of the active dataset. Click Reset to replay.",
-            icon=":material/check_circle:",
-        )
+        st.info(t("stream_end_notice"), icon=":material/check_circle:")
 
     with st.container(border=True):
         section_header(
             "radio",
-            f"Live Telemetry Radar — {metric_col}",
-            subtitle=f"Trailing {len(window_df)} rows · Z-Score threshold +/-{z_threshold:.1f}",
+            t("stream_radar_title", metric=metric_col),
+            subtitle=t("stream_radar_subtitle", rows=len(window_df), z=f"{z_threshold:.1f}"),
             level="card",
         )
         fig = build_live_stream_figure(window_df, x_col, metric_col, anom)
@@ -650,12 +649,12 @@ def _render_stream_viewport_body(
         )
 
     with st.expander(
-        f"Recent Anomaly Log ({anom['anomaly_count']} in active window)",
+        t("stream_anomaly_log", count=anom["anomaly_count"]),
         icon=":material/warning:",
     ):
         anom_rows: pd.DataFrame = anom["anomaly_rows"]
         if anom_rows.empty:
-            st.caption("No anomalies detected inside the active sliding window.")
+            st.caption(t("stream_no_anomalies"))
         else:
             st.dataframe(anom_rows, width="stretch", hide_index=True)
 
@@ -696,35 +695,29 @@ def _render_live_stream_mode(
 ) -> None:
     """Render Live Stream Mode control bar and anomaly radar viewport."""
     if filtered_df.empty:
-        st.warning(
-            "Cannot start Live Stream Mode with 0 matching records. Adjust or reset filters.",
-            icon=":material/warning:",
-        )
+        st.warning(t("stream_zero_rows"), icon=":material/warning:")
         return
 
     numeric_cols = [str(c) for c in filtered_df.columns if column_types.get(str(c)) == "numeric"]
     if not numeric_cols:
-        st.warning(
-            "Live Stream Mode requires at least one numeric column for anomaly detection.",
-            icon=":material/warning:",
-        )
+        st.warning(t("stream_no_numeric"), icon=":material/warning:")
         return
 
     datetime_cols = [str(c) for c in filtered_df.columns if column_types.get(str(c)) == "datetime"]
     x_options = [*datetime_cols, "(Sequential Index)"]
 
     with st.container(border=True):
-        section_header("sliders", "Live Telemetry Stream Controls", level="card")
+        section_header("sliders", t("stream_controls_title"), level="card")
         c1, c2, c3, c4, c5 = st.columns([1.4, 1.4, 1.1, 1.0, 1.1])
-        metric_col = c1.selectbox("Metric", options=numeric_cols, key="stream_widget_metric")
-        x_choice = c2.selectbox("Time / X-Axis", options=x_options, key="stream_widget_x")
+        metric_col = c1.selectbox(t("stream_metric"), options=numeric_cols, key="stream_widget_metric")
+        x_choice = c2.selectbox(t("stream_x_axis"), options=x_options, key="stream_widget_x")
         selected_x = None if x_choice == "(Sequential Index)" else x_choice
 
         max_win = max(10, min(200, len(filtered_df)))
         default_win = min(int(st.session_state.get("stream_window_size", 40)), max_win)
         window_size = int(
             c3.slider(
-                "Window Size",
+                t("stream_window_size"),
                 min_value=5,
                 max_value=max_win,
                 value=max(5, default_win),
@@ -733,7 +726,7 @@ def _render_live_stream_mode(
         )
         batch_size = int(
             c4.slider(
-                "Rows / Tick",
+                t("stream_batch_size"),
                 min_value=1,
                 max_value=20,
                 value=int(st.session_state.get("stream_batch_size", 3)),
@@ -742,7 +735,7 @@ def _render_live_stream_mode(
         )
         z_threshold = float(
             c5.slider(
-                "Z-Score Threshold",
+                t("stream_z_threshold"),
                 min_value=1.5,
                 max_value=4.0,
                 value=float(st.session_state.get("stream_z_threshold", 2.5)),
@@ -763,7 +756,7 @@ def _render_live_stream_mode(
         b1, b2, b3, _ = st.columns([1, 1, 1, 3])
         is_running = bool(st.session_state.get("stream_running", False))
         if b1.button(
-            "Start",
+            t("stream_start_btn"),
             icon=":material/play_arrow:",
             type="primary",
             width="stretch",
@@ -776,7 +769,7 @@ def _render_live_stream_mode(
             st.session_state["stream_running"] = True
             st.rerun()
         if b2.button(
-            "Pause",
+            t("stream_pause_btn"),
             icon=":material/pause:",
             width="stretch",
             disabled=not is_running,
@@ -785,7 +778,7 @@ def _render_live_stream_mode(
             st.session_state["stream_running"] = False
             st.rerun()
         if b3.button(
-            "Reset",
+            t("stream_reset_btn"),
             icon=":material/restart_alt:",
             width="stretch",
             key="stream_btn_reset",
@@ -812,34 +805,31 @@ def render_canvas_workspace() -> None:
     cleaned_df: pd.DataFrame | None = st.session_state.get("cleaned_df")
     column_types: dict[str, str] = st.session_state.get("column_types", {})
     if cleaned_df is None:
-        st.info("Load a dataset in **1. Data & Prep** first to explore KPIs and visualizations.")
+        st.info(t("canvas_empty_dataset"))
         return
 
     filtered_df = render_filter_sidebar(cleaned_df, column_types)
     if filtered_df.empty:
-        st.warning(
-            "0 records match current filters. Try widening or resetting your slicers in the sidebar.",
-            icon=":material/warning:",
-        )
+        st.warning(t("canvas_zero_rows"), icon=":material/warning:")
 
     bar_left, bar_mid, bar_right = st.columns([2.6, 1.0, 1.2], vertical_alignment="center")
     with bar_left:
         section_header(
             "radio" if st.session_state.get("stream_enabled") else "bar_chart",
-            "Live Telemetry & Anomaly Radar"
+            t("canvas_stream_title")
             if st.session_state.get("stream_enabled")
-            else "Visual Explorer & Interactive Dashboard",
+            else t("canvas_title"),
             subtitle=(
-                "Real-time sliding-window telemetry playback with live z-score spike detection."
+                t("canvas_stream_subtitle")
                 if st.session_state.get("stream_enabled")
-                else "Slice records dynamically, customize visuals, or auto-generate an executive view in one click."
+                else t("canvas_subtitle")
             ),
         )
     with bar_mid:
-        live_mode = st.toggle("Live Stream Mode", key="stream_enabled")
+        live_mode = st.toggle(t("canvas_live_toggle"), key="stream_enabled")
     with bar_right:
         if not live_mode and st.button(
-            "Auto-Generate Dashboard",
+            t("canvas_auto_gen_btn"),
             icon=":material/auto_awesome:",
             type="primary",
             width="stretch",
@@ -854,7 +844,7 @@ def render_canvas_workspace() -> None:
                 sync_session_contract()
                 st.rerun()
             except PyBIError as exc:
-                st.error(f"Auto-dashboard failed: {exc}", icon=":material/warning:")
+                st.error(t("canvas_auto_gen_error", error=exc), icon=":material/warning:")
 
     if live_mode:
         _render_live_stream_mode(filtered_df, column_types)
@@ -867,7 +857,7 @@ def render_canvas_workspace() -> None:
         draft_spec = _render_builder_panel(filtered_df, columns, column_types)
 
     with right_col:
-        section_header("activity", "Executive KPI Strip")
+        section_header("activity", t("canvas_kpi_strip_title"))
         render_kpi_cards(filtered_df, st.session_state.get("kpis", []))
         _render_live_preview(filtered_df, draft_spec, column_types)
         _render_smart_narrative_card(filtered_df, column_types)

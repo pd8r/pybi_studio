@@ -23,6 +23,7 @@ This document records design decisions, architectural constraints, and edge-case
 | `PROMPT-13` | Phase 13 | Natural Language "Talk to Your Data" Copilot (contract-only bilingual offline parser + optional Gemini fallback) | `core/nl_copilot.py`, `ui/workspace_canvas.py`, `ui/state_manager.py`, `ui/components/filter_sidebar.py`, `ui/components/icons.py`, `tests/test_nl_copilot.py` |
 | `PROMPT-14` | Phase 14 | Interactive resizable & reorderable dashboard canvas with portable `col_span`/`height` layout persistence in JSON and HTML exports | `core/contracts.py`, `core/canvas_layout.py`, `core/html_exporter.py`, `ui/workspace_canvas.py`, `tests/test_canvas_layout.py` |
 | `PROMPT-15` | Phase 15 | Global Studio Settings modal (`@st.dialog`), multi-provider Copilot (Offline/NVIDIA/Gemini/Claude), Dark/Light theme, and 8-hue high-contrast chart palette | `.streamlit/config.toml`, `app.py`, `core/nl_copilot.py`, `core/html_exporter.py`, `ui/state_manager.py`, `ui/workspace_canvas.py`, `ui/components/chart_theme.py`, `ui/components/icons.py`, `tests/test_nl_copilot.py` |
+| `PROMPT-16` | Phase 16 | Bilingual EN / FR UI (`ui/i18n.py`) integrated into Studio Settings with persistent language state | `ui/i18n.py`, `ui/state_manager.py`, `app.py`, `ui/workspace_data.py`, `ui/workspace_canvas.py`, `ui/workspace_reports.py`, `ui/workspace_ml.py`, `ui/components/filter_sidebar.py`, `tests/test_i18n.py` |
 
 ---
 
@@ -504,6 +505,40 @@ This document records design decisions, architectural constraints, and edge-case
   - Executed `pytest -v` — **126 passed, 0 failed**; verified 0 Unicode emojis in `app.py`/`ui/`, 0 `streamlit` imports in `core/`, 0 `eval()`/`exec()`, and 0 `inplace=True`.
 - **Reflection:**
   - Decoupling global appearance and multi-provider AI settings into a top-level dialog keeps the analytics canvas clean while preserving user preferences across dataset switches.
+### PROMPT-16: Bilingual EN / FR Interface in Studio Settings
+- **AI Tool & Model:** Google Antigravity (Workspace Agent)
+- **Goal:** Add a complete English/French (`EN / FR`) interface toggle inside `@st.dialog("Studio Settings")` using a lightweight `ui/i18n.py` catalog without modifying `core/` or breaking existing English internal widget keys.
+- **Exact Prompt:**
+  > "Read GEMINI.md, app.py, ui/state_manager.py, ui/workspace_data.py, ui/workspace_canvas.py, ui/workspace_reports.py, ui/workspace_ml.py, and ui/components/filter_sidebar.py before writing code. Strictly obey all rules in GEMINI.md (zero streamlit imports inside core/, zero inplace=True, zero hardcoded domain column names, and zero Unicode emojis in app.py and ui/—use Lucide SVGs and :material/...: icons only). Do NOT modify any files inside core/.
+  > Task — Phase 16 (Bilingual EN / FR Interface in Studio Settings):
+  > 1. Create ui/i18n.py (Lightweight Bilingual Translation Module):
+  >   - Define a clean TRANSLATIONS: dict[str, dict[str, str]] dictionary with "en" and "fr" entries covering all user-facing UI chrome across app.py and ui/:
+  >     - Studio header subtitle, dataset badge (No active dataset loaded / Aucun jeu de données actif), Settings button & @st.dialog("Studio Settings") labels (Appearance, Language, AI Copilot Configuration, Dark / Light, English / Français).
+  >     - Workspace navigation display labels via format_func (keeping the internal option values "1. Data & Prep", "2. Visual Canvas", "3. Report Builder", "4. ML Studio" unchanged in English so all existing AppTest suites remain 100% backward-compatible).
+  >     - Section headers, subtitles, primary action buttons, empty-state notices, and sidebar filter labels across workspace_data.py, workspace_canvas.py, workspace_reports.py, workspace_ml.py, and filter_sidebar.py.
+  >   - Provide get_lang() -> str (safely reading st.session_state.get("ui_lang", "en") and falling back to "en" outside ScriptRunContext) and t(key: str, **kwargs) -> str (returning the active language string with .format(**kwargs) support and safe fallback to "en" or key if missing).
+  > 2. Persist Language State & Wire into Studio Settings (ui/state_manager.py, app.py):
+  >   - In ui/state_manager.py: Initialize "ui_lang": "en" and preserve it (do NOT clear it) inside reset_on_new_dataset(...).
+  >   - In app.py: Inside @st.dialog("Studio Settings"), add a Language / Langue st.segmented_control (English / Français) bound to st.session_state["ui_lang"] ("en" / "fr"), triggering st.rerun() on change so the entire UI flips immediately.
+  >   - Use format_func on the top workspace st.segmented_control so "1. Data & Prep" displays as "1. Données & Prép.", "2. Visual Canvas" as "2. Canevas Visuel", "3. Report Builder" as "3. Rapports", and "4. ML Studio" as "4. Studio ML" when ui_lang == "fr", while keeping the underlying option keys untouched.
+  > 3. Wire t(...) Across All 4 Workspaces & Sidebar:
+  >   - Update ui/workspace_data.py, ui/workspace_canvas.py, ui/workspace_reports.py, ui/workspace_ml.py, and ui/components/filter_sidebar.py to use t(...) for section titles, subtitles, buttons, captions, and empty-state banners.
+  >   - Keep all internal widget key= values, column names, and core/ contract literals (like "bar", "regression", "chronological") untouched.
+  > 4. Tests & Verification (tests/test_i18n.py):
+  >   - Create tests/test_i18n.py verifying:
+  >     - Every key in TRANSLATIONS["en"] has a non-empty translation in TRANSLATIONS["fr"] (and vice versa) with matching {placeholder} format variables.
+  >     - ui_lang persists across reset_on_new_dataset(...).
+  >     - An AppTest smoke test flipping ui_lang to "fr" and verifying French UI text renders cleanly with zero exceptions.
+  >   - Run pytest -v to confirm all 126 existing tests + all new Phase 16 tests pass.
+  >   - Verify zero Unicode emojis in app.py and ui/, zero streamlit imports in core/, and zero inplace=True occurrences. Summarize the results for PROMPT-16."
+- **Generated Output:**
+  - Created `ui/i18n.py` (`TRANSLATIONS`, `get_lang`, `t`, `format_workspace_label`), persisted `ui_lang` in `ui/state_manager.py` across dataset switches, added the `English / Français` segmented control in `@st.dialog("Studio Settings")` in `app.py`, localized all 4 workspaces and the filter sidebar, and added 3 tests in `tests/test_i18n.py`.
+- **Student Intervention & Debugging:**
+  - **Backward Compatibility & Parity Guards:** Kept internal workspace option values and widget keys in English (using `format_func=format_workspace_label` for French display) so existing `AppTest` suites remained green, and enforced 100% EN/FR key and `{placeholder}` parity via automated tests.
+- **Validation Evidence:**
+  - Executed `pytest -v` — **129 passed, 0 failed**; verified 0 Unicode emojis in `app.py`/`ui/`, 0 `streamlit` references in `core/`, and 0 `inplace=True` usages.
+- **Reflection:**
+  - Isolating localization inside `ui/i18n.py` keeps the pure-Python `core/` layer completely language- and UI-agnostic while making the platform immediately accessible in both English and French.
 
 
 

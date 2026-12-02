@@ -10,6 +10,7 @@ import streamlit as st
 from core.exceptions import PyBIError
 from core.nl_copilot import PROVIDER_DEFAULT_MODELS, PROVIDER_DISPLAY_NAMES
 from ui.components.icons import get_svg_icon
+from ui.i18n import format_workspace_label, get_lang, t
 from ui.state_manager import WORKSPACES, init_session_state
 from ui.workspace_canvas import render_canvas_workspace
 from ui.workspace_data import render_data_workspace
@@ -431,28 +432,45 @@ def _build_theme_css(theme: str) -> str:
 
 @st.dialog("Studio Settings")
 def _open_studio_settings_dialog() -> None:
-    """Render global Studio Settings modal for Theme and Multi-Provider AI Copilot."""
-    st.markdown("**Appearance**")
+    """Render global Studio Settings modal for Theme, Language, and Multi-Provider AI Copilot."""
+    st.markdown(f"**{t('settings_appearance')}**")
     current_theme = st.session_state.get("ui_theme", "dark")
     theme_choice = st.segmented_control(
-        "Interface Theme",
-        options=["Dark", "Light"],
-        default="Light" if current_theme == "light" else "Dark",
+        t("settings_theme_label"),
+        options=["dark", "light"],
+        default="light" if current_theme == "light" else "dark",
+        format_func=lambda opt: t("theme_light") if opt == "light" else t("theme_dark"),
         selection_mode="single",
         required=True,
         key="settings_theme_control",
         width="stretch",
     )
-    selected_theme = "light" if theme_choice == "Light" else "dark"
+    selected_theme = "light" if theme_choice == "light" else "dark"
+
+    st.markdown(f"**{t('settings_language_section')}**")
+    current_lang = get_lang()
+    lang_choice = st.segmented_control(
+        t("settings_language_label"),
+        options=["en", "fr"],
+        default=current_lang,
+        format_func=lambda code: "English" if code == "en" else "Français",
+        selection_mode="single",
+        required=True,
+        key="settings_lang_control",
+        width="stretch",
+    )
+    if lang_choice and lang_choice != current_lang:
+        st.session_state["ui_lang"] = lang_choice
+        st.rerun()
 
     st.divider()
-    st.markdown("**AI Copilot Configuration**")
+    st.markdown(f"**{t('settings_copilot_section')}**")
     current_provider = st.session_state.get("copilot_provider", "offline")
     if current_provider not in PROVIDER_ORDER:
         current_provider = "offline"
 
     selected_provider = st.selectbox(
-        "Copilot Provider",
+        t("settings_provider_label"),
         options=list(PROVIDER_ORDER),
         index=PROVIDER_ORDER.index(current_provider),
         format_func=lambda key: PROVIDER_DISPLAY_NAMES.get(key, key),
@@ -460,10 +478,7 @@ def _open_studio_settings_dialog() -> None:
     )
 
     if selected_provider == "offline":
-        st.caption(
-            "Offline Semantic Engine runs 100% locally in pure Python with zero external "
-            "API calls or credentials required."
-        )
+        st.caption(t("settings_offline_caption"))
         selected_model = ""
         selected_api_key = st.session_state.get("copilot_api_key", "")
     else:
@@ -474,24 +489,26 @@ def _open_studio_settings_dialog() -> None:
             if (selected_provider == current_provider and saved_model)
             else default_model
         )
+        provider_name = PROVIDER_DISPLAY_NAMES[selected_provider]
         selected_model = st.text_input(
-            "Custom Model Override",
+            t("settings_model_label"),
             value=prefill_model,
-            help=f"Default model for {PROVIDER_DISPLAY_NAMES[selected_provider]}: {default_model}",
+            help=t("settings_model_help", provider=provider_name, model=default_model),
             key=f"settings_model_{selected_provider}",
         )
         selected_api_key = st.text_input(
-            f"{PROVIDER_DISPLAY_NAMES[selected_provider]} API Key",
+            t("settings_api_key_label", provider=provider_name),
             value=st.session_state.get("copilot_api_key", ""),
             type="password",
-            placeholder="Paste API key (kept in session memory only)",
-            help="Schema-only privacy: only column names, logical types, and sample categorical labels are sent — never raw dataset rows.",
+            placeholder=t("settings_api_key_placeholder"),
+            help=t("settings_api_key_help"),
             key="settings_api_key_input",
         )
 
     st.divider()
-    if st.button("Save Settings", icon=":material/check:", type="primary", width="stretch"):
+    if st.button(t("settings_save_btn"), icon=":material/check:", type="primary", width="stretch"):
         st.session_state["ui_theme"] = selected_theme
+        st.session_state["ui_lang"] = lang_choice or current_lang
         st.session_state["copilot_provider"] = selected_provider
         st.session_state["copilot_model"] = selected_model.strip()
         if selected_provider != "offline":
@@ -514,15 +531,19 @@ def _render_studio_header() -> None:
         active_rows = len(filtered_df) if filtered_df is not None else len(cleaned_df)
         badge_icon = get_svg_icon("database", size=15, color=accent_icon)
         safe_name = html.escape(dataset_name)
-        badge_text = (
-            f"{safe_name} · {active_rows:,} / {len(cleaned_df):,} rows × "
-            f"{cleaned_df.shape[1]} cols"
+        badge_text = t(
+            "dataset_badge",
+            name=safe_name,
+            active_rows=f"{active_rows:,}",
+            total_rows=f"{len(cleaned_df):,}",
+            cols=cleaned_df.shape[1],
         )
     else:
         badge_icon = get_svg_icon("folder_open", size=15, color=muted_icon)
-        badge_text = "No active dataset loaded"
+        badge_text = t("no_active_dataset")
 
     brand_icon = get_svg_icon("brand_zap", size=20, color=accent_icon)
+    safe_subtitle = html.escape(t("studio_subtitle"))
     st.markdown(_build_theme_css(active_theme), unsafe_allow_html=True)
 
     h_banner, h_settings = st.columns([10.5, 1.4], vertical_alignment="center")
@@ -532,9 +553,7 @@ def _render_studio_header() -> None:
             <div class="pybi-header">
                 <div>
                     <div class="pybi-brand">{brand_icon}<span>PyBI <span class="pybi-brand-accent">Studio</span></span></div>
-                    <div class="pybi-subtitle">
-                        Domain-Agnostic Business Intelligence, Portable Reporting &amp; Leak-Free ML Workbench
-                    </div>
+                    <div class="pybi-subtitle">{safe_subtitle}</div>
                 </div>
                 <div class="pybi-badge">{badge_icon}<span>{badge_text}</span></div>
             </div>
@@ -543,10 +562,10 @@ def _render_studio_header() -> None:
         )
     with h_settings:
         if st.button(
-            "Settings",
+            t("settings_btn"),
             icon=":material/settings:",
             key="studio_settings_btn",
-            help="Configure Dark/Light theme and AI Copilot provider",
+            help=t("settings_btn_help"),
             width="stretch",
         ):
             _open_studio_settings_dialog()
@@ -566,6 +585,7 @@ def main() -> None:
     active_ws = st.segmented_control(
         "Workspace Navigation",
         options=list(WORKSPACES),
+        format_func=format_workspace_label,
         selection_mode="single",
         default=WORKSPACES[0],
         required=True,
@@ -587,7 +607,7 @@ def main() -> None:
         elif active_ws == WORKSPACES[3]:
             render_ml_workspace()
     except PyBIError as exc:
-        st.error(f"Application error: {exc}")
+        st.error(t("app_error", error=exc))
 
 
 if __name__ == "__main__":

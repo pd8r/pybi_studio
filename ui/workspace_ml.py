@@ -14,6 +14,7 @@ from core.persistence import export_dataframe_csv
 from core.xai_engine import compute_global_importance, explain_single_prediction
 from ui.components.chart_theme import style_figure_for_ui
 from ui.components.icons import section_header
+from ui.i18n import t
 from ui.state_manager import sync_session_contract
 
 REGRESSION_MODEL_LIST: tuple[str, ...] = ("linear_regression", "ridge", "random_forest")
@@ -44,16 +45,15 @@ def _render_ml_config_form(
     datetime_cols = [c for c, t in column_types.items() if t == "datetime" and c in cleaned_df.columns]
 
     with st.container(border=True):
-        section_header("cpu", "Experiment Setup", level="card")
+        section_header("cpu", t("ml_setup_title"), level="card")
         if datetime_cols:
             st.info(
-                f"Temporal column(s): {', '.join(datetime_cols)}. "
-                "Prefer **chronological** split to prevent look-ahead bias.",
+                t("ml_temporal_advice", cols=", ".join(datetime_cols)),
                 icon=":material/schedule:",
             )
 
         task_type: MLTaskType = st.selectbox(
-            "ML Task Type",
+            t("ml_task_type"),
             options=["regression", "classification"],
             key="ml_task_select",
         )
@@ -68,12 +68,12 @@ def _render_ml_config_form(
             )
         ]
         target_options = suggested_targets if suggested_targets else all_cols
-        target_col = st.selectbox("Target Column", options=target_options, key="ml_target_select")
+        target_col = st.selectbox(t("ml_target_col"), options=target_options, key="ml_target_select")
 
         available_features = [c for c in all_cols if c != target_col]
         default_features = [c for c in available_features if column_types.get(c) != "datetime"]
         feature_cols = st.multiselect(
-            "Feature Columns (target excluded)",
+            t("ml_features_col"),
             options=available_features,
             default=default_features,
             key="ml_features_select",
@@ -86,7 +86,7 @@ def _render_ml_config_form(
             ]
             if len(unique_classes) == 2:
                 pos_class = st.selectbox(
-                    "Positive Class",
+                    t("ml_pos_class"),
                     options=sorted(unique_classes, key=str),
                     index=1,
                     key="ml_pos_class",
@@ -95,26 +95,26 @@ def _render_ml_config_form(
         s1, s2 = st.columns(2)
         split_options: list[SplitStrategy] = ["chronological", "random"] if datetime_cols else ["random"]
         split_strategy: SplitStrategy = s1.selectbox(
-            "Split Strategy",
+            t("ml_split_strategy"),
             options=split_options,
             key="ml_split_select",
         )
         dt_col = None
         if split_strategy == "chronological":
-            dt_col = s2.selectbox("Timestamp Column", options=datetime_cols, key="ml_dt_select")
+            dt_col = s2.selectbox(t("ml_timestamp_col"), options=datetime_cols, key="ml_dt_select")
         else:
-            s2.caption("Random stratified/shuffled")
+            s2.caption(t("ml_random_caption"))
 
         s3, s4 = st.columns(2)
         test_size = s3.slider(
-            "Test Size", min_value=0.10, max_value=0.40, value=0.20, step=0.05
+            t("ml_test_size"), min_value=0.10, max_value=0.40, value=0.20, step=0.05
         )
         random_seed = int(
-            s4.number_input("Seed", min_value=0, max_value=99999, value=42, step=1)
+            s4.number_input(t("ml_seed"), min_value=0, max_value=99999, value=42, step=1)
         )
 
         mode = st.radio(
-            "Training Mode",
+            t("ml_training_mode"),
             options=["Single Model", "Multi-Model Arena"],
             horizontal=True,
             key="ml_mode_radio",
@@ -123,22 +123,19 @@ def _render_ml_config_form(
             REGRESSION_MODEL_LIST if task_type == "regression" else CLASSIFICATION_MODEL_LIST
         )
         selected_model = st.selectbox(
-            "Algorithm" if mode == "Single Model" else "Primary Highlight Model",
+            t("ml_algorithm") if mode == "Single Model" else t("ml_highlight_model"),
             options=model_choices,
             key="ml_model_select",
         )
         enable_tuning = st.toggle(
-            "AutoML Hyperparameter Tuning (CV)",
+            t("ml_tuning_toggle"),
             value=False,
             key="ml_enable_tuning_toggle",
-            help=(
-                "Run leak-free RandomizedSearchCV strictly on the training split "
-                "(TimeSeriesSplit for chronological splits, StratifiedKFold/KFold for random)."
-            ),
+            help=t("ml_tuning_help"),
         )
 
         run_clicked = st.button(
-            "Train & Evaluate on Held-Out Test Set",
+            t("ml_train_btn"),
             icon=":material/play_arrow:",
             type="primary",
             width="stretch",
@@ -161,7 +158,7 @@ def _render_ml_config_form(
             )
             return cfg, mode, True
         except ValueError as exc:
-            st.error(f"Configuration error: {exc}")
+            st.error(t("ml_config_error", error=exc))
             return None, mode, False
 
 
@@ -187,7 +184,7 @@ def _render_arena_table(arena: dict[str, dict[str, Any]], task_type: str) -> Non
     with st.container(border=True):
         section_header(
             "brain_circuit",
-            "Multi-Model Arena Leaderboard (Held-Out Test Set)",
+            t("ml_arena_title"),
             level="card",
         )
         rows = [{"Model": name, **res["metrics"]} for name, res in arena.items()]
@@ -196,7 +193,7 @@ def _render_arena_table(arena: dict[str, dict[str, Any]], task_type: str) -> Non
         st.dataframe(board_df, width="stretch", hide_index=True)
 
         chosen = st.selectbox(
-            "Inspect Model Diagnostics & What-If Simulator",
+            t("ml_arena_inspect"),
             options=list(board_df["Model"]),
             key="arena_inspect_select",
         )
@@ -209,10 +206,12 @@ def _render_evaluation_diagnostics(result: dict[str, Any]) -> None:
     """Render held-out metrics, explanations, side-by-side diagnostic plots, and CSV export."""
     section_header(
         "gauge",
-        f"Held-Out Evaluation — {result['model_name']}",
-        subtitle=(
-            f"Split: {result['split_strategy']} · Train rows: {result['train_size']:,} · "
-            f"Held-out Test rows: {result['test_size']:,}"
+        t("ml_eval_title", model=result["model_name"]),
+        subtitle=t(
+            "ml_eval_subtitle",
+            split=result["split_strategy"],
+            train=f"{result['train_size']:,}",
+            test=f"{result['test_size']:,}",
         ),
     )
     for warn in result.get("warnings", []):
@@ -226,7 +225,7 @@ def _render_evaluation_diagnostics(result: dict[str, Any]) -> None:
             with st.container(border=True):
                 st.metric(label=k.upper(), value=f"{val:.4f}", help=explanations.get(k))
 
-    with st.expander("Metric Definitions & Limitations", icon=":material/info:"):
+    with st.expander(t("ml_metric_defs"), icon=":material/info:"):
         for k, desc in explanations.items():
             st.markdown(f"- **{k.upper()}**: {desc}")
 
@@ -245,13 +244,13 @@ def _render_evaluation_diagnostics(result: dict[str, Any]) -> None:
 
     preds_df: pd.DataFrame = result["predictions_df"]
     with st.expander(
-        "Held-Out Predictions Table & CSV Export",
+        t("ml_preds_expander"),
         icon=":material/table_view:",
     ):
         st.dataframe(preds_df.head(100), width="stretch")
         try:
             st.download_button(
-                label="Download Predictions CSV",
+                label=t("ml_dl_preds"),
                 icon=":material/download:",
                 data=export_dataframe_csv(preds_df),
                 file_name=f"predictions_{result['model_name']}.csv",
@@ -270,27 +269,27 @@ def _render_tuning_summary(result: dict[str, Any]) -> None:
     with st.container(border=True):
         section_header(
             "sliders",
-            "AutoML Hyperparameter Tuning Summary",
-            subtitle="Leak-free cross-validation executed strictly on the training split",
+            t("ml_tuning_title"),
+            subtitle=t("ml_tuning_subtitle"),
             level="card",
         )
         t1, t2, t3 = st.columns([1.3, 1.0, 2.0])
-        t1.metric(label="CV STRATEGY", value=str(summary.get("cv_strategy", "N/A")))
+        t1.metric(label=t("ml_cv_strategy"), value=str(summary.get("cv_strategy", "N/A")))
         best_score = summary.get("best_cv_score")
         t2.metric(
-            label="BEST CV SCORE",
+            label=t("ml_best_cv_score"),
             value=f"{best_score:.4f}" if isinstance(best_score, (int, float)) else "N/A",
         )
         best_params: dict[str, Any] = summary.get("best_params") or {}
         if best_params:
             formatted = ", ".join(f"`{k}={v}`" for k, v in best_params.items())
-            t3.markdown(f"**Best Hyperparameters**\n\n{formatted}")
+            t3.markdown(f"**{t('ml_best_params')}**\n\n{formatted}")
         else:
-            t3.markdown("**Best Hyperparameters**\n\nDefault estimator parameters (no tunable grid)")
+            t3.markdown(f"**{t('ml_best_params')}**\n\n{t('ml_default_params')}")
 
         trials = summary.get("trials") or []
         if trials:
-            with st.expander("View Cross-Validation Trials", icon=":material/tune:"):
+            with st.expander(t("ml_view_trials"), icon=":material/tune:"):
                 trial_rows = [
                     {
                         "Rank": item["rank"],
@@ -314,8 +313,8 @@ def _render_global_xai(result: dict[str, Any]) -> None:
     with st.container(border=True):
         section_header(
             "eye",
-            "Explainable AI — Global Feature Importance",
-            subtitle="Model-agnostic permutation importance evaluated on the held-out test set",
+            t("ml_global_xai_title"),
+            subtitle=t("ml_global_xai_subtitle"),
             level="card",
         )
         try:
@@ -340,7 +339,7 @@ def _render_global_xai(result: dict[str, Any]) -> None:
 
 def _render_what_if_simulator(result: dict[str, Any]) -> None:
     """Render dynamic What-If Prediction Simulator powered by `feature_metadata`."""
-    section_header("flask_conical", "Interactive What-If Prediction Simulator")
+    section_header("flask_conical", t("ml_whatif_title"))
     feature_meta: dict[str, dict[str, Any]] = result.get("feature_metadata", {})
     if not feature_meta:
         return
@@ -383,7 +382,7 @@ def _render_what_if_simulator(result: dict[str, Any]) -> None:
                 st.markdown(
                     f"""
                     <div class="pybi-whatif-card">
-                        <div class="pybi-whatif-label">Predicted Outcome ({result['task_type'].title()})</div>
+                        <div class="pybi-whatif-label">{t("ml_whatif_outcome", task=result['task_type'].title())}</div>
                         <div class="pybi-whatif-value">{formatted_pred}</div>
                     </div>
                     """,
@@ -392,21 +391,19 @@ def _render_what_if_simulator(result: dict[str, Any]) -> None:
             with c_prob:
                 probs = pred_out.get("probabilities")
                 if probs:
-                    st.markdown("**Class Probabilities**")
+                    st.markdown(f"**{t('ml_whatif_probs')}**")
                     for cls_label, prob in probs.items():
                         st.progress(min(max(prob, 0.0), 1.0), text=f"{cls_label}: {prob * 100:.1f}%")
                 else:
-                    st.caption(
-                        f"Point estimate generated by `{result['model_name']}` using leak-free training preprocessing."
-                    )
+                    st.caption(t("ml_whatif_point_est", model=result["model_name"]))
 
             X_train: pd.DataFrame | None = result.get("X_train")
             if X_train is not None and not X_train.empty:
                 st.divider()
                 section_header(
                     "eye",
-                    "Local Prediction Driver Waterfall",
-                    subtitle="How each selected input pushes this prediction above or below the training baseline",
+                    t("ml_local_xai_title"),
+                    subtitle=t("ml_local_xai_subtitle"),
                     level="card",
                 )
                 local_xai = explain_single_prediction(
@@ -422,7 +419,7 @@ def _render_what_if_simulator(result: dict[str, Any]) -> None:
                     key=f"ml_local_waterfall_{result['model_name']}",
                 )
         except PyBIError as exc:
-            st.error(f"Inference error: {exc}")
+            st.error(t("ml_inference_error", error=exc))
 
 
 def render_ml_workspace() -> None:
@@ -430,7 +427,7 @@ def render_ml_workspace() -> None:
     cleaned_df: pd.DataFrame | None = st.session_state.get("cleaned_df")
     column_types: dict[str, str] = st.session_state.get("column_types", {})
     if cleaned_df is None:
-        st.info("Load and prepare a dataset in **1. Data & Prep** first to train ML models.")
+        st.info(t("ml_empty_dataset"))
         return
 
     left_pane, right_pane = st.columns([1, 2.2], gap="large")
@@ -452,7 +449,7 @@ def render_ml_workspace() -> None:
             sync_session_contract()
         except PyBIError as exc:
             with right_pane:
-                st.error(f"ML training error: {exc}")
+                st.error(t("ml_training_error", error=exc))
 
     with right_pane:
         arena_results: dict[str, dict[str, Any]] | None = st.session_state.get("ml_arena_results")
@@ -464,10 +461,7 @@ def render_ml_workspace() -> None:
         ml_result: dict[str, Any] | None = st.session_state.get("ml_result")
         if ml_result is None:
             with st.container(border=True):
-                st.info(
-                    "Configure your target, features, split strategy, and model on the left, "
-                    "then click **Train & Evaluate on Held-Out Test Set**."
-                )
+                st.info(t("ml_empty_results"))
         else:
             _render_tuning_summary(ml_result)
             _render_evaluation_diagnostics(ml_result)

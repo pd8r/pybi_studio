@@ -15,6 +15,7 @@ from core.exceptions import PyBIError
 from core.persistence import export_dataframe_csv
 from ui.components.icons import section_header
 from ui.components.kpi_cards import render_cleaning_delta_cards
+from ui.i18n import t
 from ui.state_manager import recompute_pipeline_state, reset_on_new_dataset
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -35,12 +36,12 @@ LOGICAL_TYPES: tuple[LogicalType, ...] = ("numeric", "categorical", "datetime", 
 
 def _render_ingestion_panel() -> None:
     """Render file upload and one-click sample dataset loaders."""
-    section_header("database", "Dataset Ingestion")
+    section_header("database", t("data_ingestion_title"))
     col_up, col_samples = st.columns([2, 3])
 
     with col_up:
         uploaded = st.file_uploader(
-            "Upload CSV or Excel (.xlsx)",
+            t("data_upload_label"),
             type=["csv", "xlsx"],
             key="data_file_uploader",
         )
@@ -51,18 +52,20 @@ def _render_ingestion_panel() -> None:
                     df = load_dataset(uploaded, uploaded.name)
                     reset_on_new_dataset(df, uploaded.name)
                     st.session_state["_last_upload_sig"] = sig
-                    st.success(f"Loaded `{uploaded.name}` ({len(df):,} rows × {df.shape[1]} cols).")
+                    st.success(
+                        t("data_loaded_success", name=uploaded.name, rows=f"{len(df):,}", cols=df.shape[1])
+                    )
                     st.rerun()
                 except PyBIError as exc:
-                    st.error(f"Upload failed: {exc}")
+                    st.error(t("data_upload_failed", error=exc))
 
     with col_samples:
-        st.caption("Or launch instantly with a built-in domain dataset:")
+        st.caption(t("data_samples_caption"))
         s1, s2, s3 = st.columns(3)
         samples = [
-            (s1, "Retail Sales", ":material/storefront:", DATA_DIR / "retail_sales.csv", "retail_sales.csv"),
-            (s2, "Student Perf", ":material/school:", DATA_DIR / "student_performance.xlsx", "student_performance.xlsx"),
-            (s3, "Sensor Stream", ":material/sensors:", DATA_DIR / "industrial_sensors.csv", "industrial_sensors.csv"),
+            (s1, t("data_sample_retail"), ":material/storefront:", DATA_DIR / "retail_sales.csv", "retail_sales.csv"),
+            (s2, t("data_sample_student"), ":material/school:", DATA_DIR / "student_performance.xlsx", "student_performance.xlsx"),
+            (s3, t("data_sample_sensors"), ":material/sensors:", DATA_DIR / "industrial_sensors.csv", "industrial_sensors.csv"),
         ]
         for btn_col, label, icon_name, path, fname in samples:
             with btn_col:
@@ -73,7 +76,7 @@ def _render_ingestion_panel() -> None:
                         st.session_state["_last_upload_sig"] = f"sample:{fname}"
                         st.rerun()
                     except PyBIError as exc:
-                        st.error(f"Could not load `{fname}`: {exc}")
+                        st.error(t("data_sample_error", name=fname, error=exc))
 
 
 def _build_column_summary_df(profile: dict[str, Any]) -> pd.DataFrame:
@@ -109,14 +112,14 @@ def _render_profile_overview() -> None:
         return
 
     stats = profile["dataset_stats"]
-    section_header("search_check", "Automated Dataset Profile & Quality Audit")
+    section_header("search_check", t("data_profile_title"))
     m1, m2, m3, m4, m5 = st.columns(5)
     metric_cards = [
-        (m1, "Rows", f"{stats['row_count']:,}"),
-        (m2, "Columns", f"{stats['column_count']:,}"),
-        (m3, "Duplicates", f"{stats['duplicate_row_count']:,}"),
-        (m4, "Missing Cells", f"{stats['total_missing_pct']:.1f}%"),
-        (m5, "Memory", f"{stats['memory_kb']:.1f} KB"),
+        (m1, t("data_metric_rows"), f"{stats['row_count']:,}"),
+        (m2, t("data_metric_cols"), f"{stats['column_count']:,}"),
+        (m3, t("data_metric_dups"), f"{stats['duplicate_row_count']:,}"),
+        (m4, t("data_metric_missing"), f"{stats['total_missing_pct']:.1f}%"),
+        (m5, t("data_metric_memory"), f"{stats['memory_kb']:.1f} KB"),
     ]
     for col_box, label, val in metric_cards:
         with col_box:
@@ -126,7 +129,7 @@ def _render_profile_overview() -> None:
     warnings = profile.get("warnings", [])
     if warnings:
         with st.expander(
-            f"Data Quality Warnings ({len(warnings)})",
+            t("data_warnings_expander", count=len(warnings)),
             expanded=True,
             icon=":material/warning:",
         ):
@@ -134,31 +137,31 @@ def _render_profile_overview() -> None:
                 st.warning(warn, icon=":material/warning:")
     else:
         st.success(
-            "No automated data-quality warnings detected on the active dataset.",
+            t("data_no_warnings"),
             icon=":material/check_circle:",
         )
 
     st.dataframe(_build_column_summary_df(profile), width="stretch", hide_index=True)
 
-    with st.expander("Override Inferred Column Logical Types", icon=":material/tune:"):
+    with st.expander(t("data_override_expander"), icon=":material/tune:"):
         col_list = list(cleaned_df.columns)
-        ov_col = st.selectbox("Column", options=col_list, key="override_col_select")
+        ov_col = st.selectbox(t("data_col_label"), options=col_list, key="override_col_select")
         current_type = column_types.get(ov_col, "categorical")
         new_type = st.selectbox(
-            "Logical Type",
+            t("data_ltype_label"),
             options=list(LOGICAL_TYPES),
             index=LOGICAL_TYPES.index(current_type),
             key="override_type_select",
         )
         c_apply, c_clear = st.columns(2)
-        if c_apply.button("Apply Type Override", width="stretch"):
+        if c_apply.button(t("data_apply_override"), width="stretch"):
             overrides = dict(st.session_state.get("column_type_overrides", {}))
             overrides[ov_col] = new_type
             st.session_state["column_type_overrides"] = overrides
             for msg in recompute_pipeline_state():
                 st.warning(msg)
             st.rerun()
-        if c_clear.button("Reset Type Overrides", width="stretch"):
+        if c_clear.button(t("data_reset_override"), width="stretch"):
             st.session_state["column_type_overrides"] = {}
             for msg in recompute_pipeline_state():
                 st.warning(msg)
@@ -172,37 +175,37 @@ def _render_cleaning_recipe_builder() -> None:
     if raw_df is None or cleaned_df is None:
         return
 
-    section_header("sparkles", "Non-Destructive Cleaning Recipe")
+    section_header("sparkles", t("data_cleaning_title"))
     delta = compute_cleaning_delta(raw_df, cleaned_df)
     left_pane, right_pane = st.columns([1.05, 1.35], gap="large")
 
     with left_pane:
         with st.container(border=True):
-            st.markdown("**Add Cleaning Step**")
+            st.markdown(f"**{t('data_add_step_heading')}**")
             operation = st.selectbox(
-                "Operation",
+                t("data_operation_label"),
                 options=list(CLEANING_OPERATIONS),
                 key="clean_op_select",
             )
             available_cols = list(cleaned_df.columns)
             target_cols = st.multiselect(
-                "Target Columns (leave empty for all-columns on row drops)",
+                t("data_target_cols_label"),
                 options=available_cols,
                 key="clean_cols_select",
             )
             params: dict[str, Any] = {}
             if operation == "impute_constant":
-                const_val = st.text_input("Constant Value", value="Unknown", key="clean_const_val")
+                const_val = st.text_input(t("data_const_val_label"), value="Unknown", key="clean_const_val")
                 params["value"] = const_val
             elif operation == "drop_duplicates":
-                keep_choice = st.selectbox("Keep", options=["first", "last"], key="clean_dup_keep")
+                keep_choice = st.selectbox(t("data_keep_label"), options=["first", "last"], key="clean_dup_keep")
                 params["keep"] = keep_choice
             elif operation == "drop_missing_rows":
-                how_choice = st.selectbox("Mode", options=["any", "all"], key="clean_miss_how")
+                how_choice = st.selectbox(t("data_mode_label"), options=["any", "all"], key="clean_miss_how")
                 params["how"] = how_choice
 
             if st.button(
-                "Add Step to Recipe",
+                t("data_add_step_btn"),
                 icon=":material/add:",
                 type="primary",
                 width="stretch",
@@ -221,16 +224,16 @@ def _render_cleaning_recipe_builder() -> None:
                     else:
                         st.rerun()
                 except (PyBIError, ValueError) as exc:
-                    st.error(f"Invalid cleaning step: {exc}")
+                    st.error(t("data_invalid_step", error=exc))
 
     with right_pane:
         render_cleaning_delta_cards(delta)
         steps: list[CleaningStep] = st.session_state.get("cleaning_steps", [])
         reports: list[dict[str, Any]] = st.session_state.get("cleaning_reports", [])
         with st.container(border=True):
-            st.markdown("**Active Recipe Pipeline**")
+            st.markdown(f"**{t('data_active_pipeline')}**")
             if not steps:
-                st.caption("No cleaning steps applied yet. Add a step on the left to transform `cleaned_df` non-destructively.")
+                st.caption(t("data_no_steps_caption"))
             else:
                 for idx, step in enumerate(steps):
                     report = reports[idx] if idx < len(reports) else {}
@@ -263,14 +266,14 @@ def _render_cleaning_recipe_builder() -> None:
                             "",
                             icon=":material/delete:",
                             key=f"step_del_{step.step_id}",
-                            help="Remove step",
+                            help=t("data_remove_step_help"),
                         ):
                             st.session_state["cleaning_steps"] = [s for s in steps if s.step_id != step.step_id]
                             for m in recompute_pipeline_state():
                                 st.warning(m)
                             st.rerun()
 
-                if st.button("Clear Entire Cleaning Recipe", width="stretch"):
+                if st.button(t("data_clear_recipe_btn"), width="stretch"):
                     st.session_state["cleaning_steps"] = []
                     recompute_pipeline_state()
                     st.rerun()
@@ -283,14 +286,14 @@ def _render_data_previews() -> None:
     if raw_df is None or cleaned_df is None:
         return
 
-    section_header("table", "Data Preview & Export")
-    tab_clean, tab_raw = st.tabs(["Cleaned Dataset", "Original Raw Dataset (Untouched)"])
+    section_header("table", t("data_preview_title"))
+    tab_clean, tab_raw = st.tabs([t("data_tab_cleaned"), t("data_tab_raw")])
     with tab_clean:
         st.dataframe(cleaned_df.head(100), width="stretch")
         try:
             csv_bytes = export_dataframe_csv(cleaned_df)
             st.download_button(
-                label="Download Cleaned CSV",
+                label=t("data_download_cleaned"),
                 icon=":material/download:",
                 data=csv_bytes,
                 file_name=f"cleaned_{st.session_state.get('dataset_name') or 'dataset.csv'}".replace(".xlsx", ".csv"),
@@ -306,7 +309,7 @@ def render_data_workspace() -> None:
     """Render Workspace 1 (Data Hub & Cleaning Recipe)."""
     _render_ingestion_panel()
     if st.session_state.get("raw_df") is None:
-        st.info("Upload a CSV/Excel dataset or choose one of the 3 sample datasets above to begin.")
+        st.info(t("data_empty_notice"))
         return
 
     st.divider()
