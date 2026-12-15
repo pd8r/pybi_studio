@@ -14,6 +14,11 @@
 
 ---
 
+## Submission Deliverables
+- **Technical Report (PDF):** [`docs/pybi_studio_technical_report.pdf`](docs/pybi_studio_technical_report.pdf)
+- **Technical Report (LaTeX Source):** [`docs/pybi_studio_technical_report.tex`](docs/pybi_studio_technical_report.tex)
+- **AI-Use & Prompt Traceability Log:** [`docs/prompt_traceability.md`](docs/prompt_traceability.md)
+
 ## Core Feature Highlights
 
 ### 1. Data & Prep (`1. Data & Prep`)
@@ -103,7 +108,9 @@ pybi_studio/
 │   ├── test_i18n.py
 │   └── test_end_to_end.py
 └── docs/
-    └── prompt_traceability.md     # Complete PROMPT-01 through PROMPT-16 engineering & audit log
+    ├── pybi_studio_technical_report.pdf   # Concise architectural, methodology & validation report (PDF)
+    ├── pybi_studio_technical_report.tex   # LaTeX source for the technical report
+    └── prompt_traceability.md             # Complete PROMPT-01 through PROMPT-16 engineering & audit log
 ```
 
 ### Key Engineering Guarantees

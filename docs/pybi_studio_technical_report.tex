@@ -1,0 +1,116 @@
+\documentclass[11pt, a4paper]{article}
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage[english, bidi=basic, provide=*]{babel}
+\babelprovide[import, onchar=ids fonts]{english}
+\babelfont{rm}{Noto Sans}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\definecolor{accent}{HTML}{0284C7}
+\definecolor{muted}{HTML}{475569}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=accent,
+    urlcolor=accent,
+    pdftitle={PyBI Studio Technical Report}
+}
+
+\setlength{\parskip}{6pt}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+% Title Block
+{\Large \textbf{\color{accent} PyBI Studio: Technical Report}} \\[4pt]
+{\large Domain-Agnostic Business Intelligence, Portable Reporting \& Leak-Free ML Workbench} \\[8pt]
+{\color{muted} Open-Ended Practical Project \quad|\quad Data Visualization \quad|\quad ING4} \\
+{\color{muted} Author: Menad Ammour \quad|\quad Date: 3/12/2026}
+\vspace{6pt}
+\hrule
+\vspace{12pt}
+
+\section{Problem Statement \& Project Objective}
+Non-technical users who need to explore tabular datasets often face a wide gap between two extremes: enterprise Business Intelligence (BI) platforms such as Power BI or Tableau, which require licensing and steep onboarding, and ad-hoc Python notebooks, which require programming expertise and are difficult to reuse safely across datasets.
+
+\textbf{PyBI Studio} addresses this gap as a self-contained, browser-based Python application inspired by modern BI workflows. Its objective is to allow any non-programmer to ingest arbitrary CSV or Excel datasets, audit and clean data quality non-destructively, build interactive dashboards, export portable reports, and train understandable machine learning models---all without modifying a single line of source code.
+
+\section{System Architecture \& Design Choices}
+Every architectural decision in PyBI Studio was driven by three requirements: \textbf{domain generality}, \textbf{data safety}, and \textbf{testability}.
+
+\subsection{Strict Two-Layer Decoupling}
+The codebase is split into two strictly isolated layers:
+\begin{itemize}
+    \item \textbf{\texttt{core/} (Pure-Python Analytical Engine):} Contains all data ingestion, profiling, cleaning, filtering, Plotly chart generation, Auto-BI narrative synthesis, HTML/JSON persistence, real-time streaming simulation, AutoML/XAI pipelines, and the natural-language Copilot. It maintains \textbf{zero \texttt{streamlit} imports}, enabling fast headless unit testing and complete UI independence.
+    \item \textbf{\texttt{ui/} and \texttt{app.py} (Presentation Layer):} Built with Streamlit 1.58, rendering four focused workspaces, a dynamic filter sidebar, a global \texttt{@st.dialog("Studio Settings")} modal, and monochrome Lucide/Material vector icons (zero Unicode emojis).
+\end{itemize}
+
+\subsection{Key Engineering Guarantees}
+\begin{itemize}
+    \item \textbf{Pydantic v2 Data Contracts (\texttt{core/contracts.py}):} All cleaning recipes (\texttt{CleaningStep}), filters (\texttt{FilterSpec}), KPIs (\texttt{KPISpec}), charts (\texttt{ChartSpec} with \texttt{col\_span} and \texttt{height}), and reports (\texttt{ReportConfig}) are strictly validated schemas.
+    \item \textbf{Immutable Pandas 3.0 Pipelines:} The engine enforces zero \texttt{inplace=True} mutations. Every cleaning operation runs on a copy of the raw DataFrame, preserving the original dataset untouched and allowing recipes to be replayed or undone at any time.
+    \item \textbf{Safe Contract-Only AI (Zero \texttt{eval()}/\texttt{exec()}):} Rather than executing LLM-generated Python code, the Natural Language Copilot translates English or French prompts strictly into validated Pydantic \texttt{ChartSpec} and \texttt{FilterSpec} objects, pre-validated before reaching the UI.
+    \item \textbf{Leak-Free Machine Learning:} All imputers, scalers, and one-hot encoders are encapsulated inside a scikit-learn \texttt{ColumnTransformer} and \texttt{Pipeline} fitted exclusively on \texttt{X\_train}. When a datetime column is detected, the workbench recommends chronological splitting and switches AutoML cross-validation to \texttt{TimeSeriesSplit}.
+\end{itemize}
+
+\section{Implemented Workspaces \& Core Functions}
+PyBI Studio is organized into four sequential workspaces plus a global settings modal, developed incrementally across 16 phases.
+
+\begin{enumerate}
+    \item \textbf{1. Data \& Prep (\texttt{ui/workspace\_data.py}, \texttt{core/data\_loader.py}, \texttt{core/profiler.py}, \texttt{core/cleaner.py}):}
+    Supports CSV and Excel (\texttt{.xlsx}) uploads alongside three built-in domain datasets. Automatically profiles row counts, duplicates, missing percentages, skewness, top values, and logical types (\texttt{numeric}, \texttt{categorical}, \texttt{datetime}, \texttt{boolean}), flags high-cardinality ID columns, allows manual type overrides, and applies 9 non-destructive cleaning operations with live before/after delta cards.
+
+    \item \textbf{2. Visual Canvas (\texttt{ui/workspace\_canvas.py}, \texttt{core/viz\_engine.py}, \texttt{core/auto\_bi.py}, \texttt{core/stream\_engine.py}, \texttt{core/nl\_copilot.py}, \texttt{core/canvas\_layout.py}):}
+    Provides 7 Plotly chart builders (\texttt{bar}, \texttt{line}, \texttt{area}, \texttt{pie}, \texttt{scatter}, \texttt{histogram}, \texttt{box}, \texttt{heatmap}) with compatibility guardrails, dynamic sidebar cross-filtering, and one-click \textbf{Auto-Generate Dashboard} with an automated Executive Narrative. Includes three advanced capabilities:
+    \begin{itemize}
+        \item \textbf{Live Stream Mode:} Uses \texttt{@st.fragment} for isolated 1-second telemetry ticks with rolling Z-score anomaly detection.
+        \item \textbf{Bilingual NL Copilot:} Works 100\% offline via a deterministic English/French semantic parser, with optional schema-only online adapters for NVIDIA NIM (\texttt{nvidia/nemotron-3.5-super-vl-120b-a12b}), Google Gemini, and Anthropic Claude, falling back cleanly to offline mode on any API error.
+        \item \textbf{Resizable \& Reorderable Canvas:} Pure-Python grid packing (\texttt{pack\_dashboard\_rows}) lets users toggle half/full width, cycle chart heights, and reorder cards live.
+    \end{itemize}
+
+    \item \textbf{3. Report Builder (\texttt{ui/workspace\_reports.py}, \texttt{core/persistence.py}, \texttt{core/html\_exporter.py}):}
+    Centralizes inline renaming, reordering, and deletion of KPI cards and charts. Exports row-free portable \texttt{.json} \texttt{ReportConfig} files (with graceful schema-mismatch recovery when reloaded onto a different dataset), filtered \texttt{.csv} slices, and standalone offline interactive \texttt{.html} executive briefs that mirror the custom canvas layout 1-to-1.
+
+    \item \textbf{4. ML Studio (\texttt{ui/workspace\_ml.py}, \texttt{core/ml\_engine.py}):}
+    Supports regression and classification across 6 scikit-learn algorithms in Single Model or Multi-Model Arena mode, with optional AutoML hyperparameter tuning (\texttt{RandomizedSearchCV} using \texttt{TimeSeriesSplit} or \texttt{StratifiedKFold}). Provides held-out test metrics, diagnostic plots, \textbf{Global Permutation Importance} on raw human-readable columns, and an interactive \textbf{What-If Simulator} backed by an additive \textbf{Local Prediction Driver Waterfall} reconciling $\text{Baseline} + \sum \text{Drivers} = \text{Prediction}$.
+
+    \item \textbf{Global Studio UX (\texttt{app.py}, \texttt{ui/i18n.py}, \texttt{ui/components/chart\_theme.py}):}
+    A top-bar \textbf{Settings} button opens \texttt{@st.dialog("Studio Settings")} to configure Dark/Light themes, an 8-hue colorblind-friendly chart palette, multi-provider Copilot credentials, and live \textbf{English / Fran\c{c}ais} UI localization persisted across dataset switches.
+\end{enumerate}
+
+\section{Cross-Domain Evidence \& Verification}
+To prove that PyBI Studio operates without hardcoded column names or domain assumptions, all core pipelines and UI workflows were validated across three unrelated datasets:
+
+\begin{table}[h!]
+\centering
+\small
+\begin{tabularx}{\textwidth}{l l l X}
+\toprule
+\textbf{Dataset} & \textbf{Domain} & \textbf{Shape} & \textbf{Verified Capabilities} \\
+\midrule
+\texttt{retail\_sales.csv} & Business / E-commerce & $205 \times 10$ & Duplicate/null cleaning, datetime inference, Auto-Dashboard, Copilot, chronological regression, HTML/JSON export. \\
+\texttt{student\_performance.xlsx} & Education & Excel tabular & Balanced Pass/Fail classification, Confusion Matrix, AutoML CV, Global Permutation Importance, What-If Waterfall. \\
+\texttt{industrial\_sensors.csv} & Engineering / IoT & Telemetry stream & Live Stream Mode (\texttt{@st.fragment}), rolling Z-score anomaly radar, cross-schema JSON mismatch recovery. \\
+\bottomrule
+\end{tabularx}
+\caption{Cross-domain validation datasets executed without source code modifications.}
+\end{table}
+
+\subsection{Automated Test Suite \& Static Compliance}
+Verification was automated using \texttt{pytest} (combining pure-Python unit tests and Streamlit \texttt{AppTest} UI integration tests):
+\begin{itemize}
+    \item \textbf{Test Results:} \textbf{129 passed, 0 failed} across all 16 development phases, including EN/FR translation key and placeholder parity, provider fallback mocks, canvas layout packing, and leak-free ML splitting.
+    \item \textbf{Static Audit:} Verified 0 \texttt{streamlit} imports in \texttt{core/}, 0 \texttt{inplace=True} calls, 0 \texttt{eval()}/\texttt{exec()} usages, and 0 Unicode emojis in \texttt{app.py} and \texttt{ui/}.
+\end{itemize}
+
+\section{Transparent AI-Assisted Development}
+AI coding assistance (Google Antigravity workspace agent) was used iteratively under strict architectural rules defined in \texttt{GEMINI.md}. Every significant prompt, generated output, manual debugging intervention, and verification command is logged chronologically in \texttt{docs/prompt\_traceability.md} (\texttt{PROMPT-01} through \texttt{PROMPT-16}). Key human interventions included refactoring canvas layout buttons to \texttt{on\_click} callbacks to eliminate stale Streamlit widget deltas, adding explicit Light Mode CSS overrides for Streamlit 1.58 native widgets, and switching the online Copilot adapter to strip reasoning \texttt{<think>} tags prior to Pydantic validation.
+
+\section{Conclusion}
+PyBI Studio fulfills all objectives of the ING4 Data Visualization project brief by combining accessible, Power BI-inspired visual exploration with rigorous Python software engineering. Its decoupled architecture, portable row-free reporting, bilingual offline-first Copilot, real-time anomaly telemetry, and leak-free Explainable ML workbench provide a reliable, extensible foundation verified by 129 automated tests across business, education, and engineering datasets.
+
+\end{document}
